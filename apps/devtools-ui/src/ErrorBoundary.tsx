@@ -18,18 +18,28 @@ export default class ErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex flex-col h-screen w-screen bg-slate-900 text-white items-center justify-center p-8">
-          <AlertTriangle className="w-12 h-12 text-red-400 mb-4" />
+        <div className="flex flex-col h-screen w-screen bg-earth-base text-earth-text items-center justify-center p-8">
+          <AlertTriangle className="w-12 h-12 text-earth-error mb-4" />
           <h2 className="text-xl font-bold mb-2">Something went wrong</h2>
-          <pre className="text-sm text-red-300 bg-slate-800 p-4 rounded max-w-2xl overflow-auto mb-4">
+          <pre className="text-sm text-earth-error bg-white border border-earth-border p-4 rounded-lg max-w-2xl overflow-auto mb-4">
             {this.state.error?.message}
           </pre>
-          <button
-            onClick={() => window.location.reload()}
-            className="flex items-center gap-2 px-4 py-2 bg-blue-600 rounded hover:bg-blue-500 transition-colors"
-          >
-            <RefreshCw className="w-4 h-4" /> Reload
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => this.setState({ hasError: false, error: null })}
+              className="flex items-center gap-2 px-4 py-2 border border-earth-border bg-white text-earth-text rounded-lg hover:bg-earth-border/40 transition-colors"
+            >
+              Try again
+            </button>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="flex items-center gap-2 px-4 py-2 bg-earth-accent text-earth-base rounded-lg hover:opacity-90 transition-opacity"
+            >
+              <RefreshCw className="w-4 h-4" /> Reload
+            </button>
+          </div>
         </div>
       );
     }

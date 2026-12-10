@@ -31,7 +31,13 @@ export default async function (fastify: FastifyInstance) {
     try {
       const repo = getRepository();
       const id = request.params.id;
-      const result = await repo.getLogsByTraceId(id);
+      const result = await repo.getLogsByTraceId(id, {
+        level: request.query?.level,
+        service: request.query?.service
+      });
+      if (!result) {
+        return reply.status(404).send({ error: 'Trace not found' });
+      }
       return reply.send(result);
     } catch (err) {
       return sendRepositoryError(fastify, reply, err, 'Failed to fetch trace logs');

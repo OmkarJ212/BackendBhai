@@ -90,13 +90,13 @@ function main() {
       console.error('[sync-telemetry] Fix: run  node scripts/sync-telemetry.js  and commit the result.');
       process.exit(1);
     }
-    console.log('[sync-telemetry] OK — all 4 service copies match apps/telemetry-collector/dist');
+    console.log(`[sync-telemetry] OK — all ${SERVICES.length} service copies match apps/telemetry-collector/dist`);
     return;
   }
 
   console.log(`[sync-telemetry] Synced ${changed} file(s) into ${SERVICES.length} services from apps/telemetry-collector/dist`);
   if (changed > 0) {
-    console.log('[sync-telemetry] NOTE: rebuild Docker images to pick up changes:  docker compose build api-gateway auth-service order-service payment-service');
+    console.log(`[sync-telemetry] NOTE: rebuild Docker images to pick up changes:  docker compose -f docker-compose.yml -f docker-compose.demo.yml build ${SERVICES.join(' ')}`);
   }
 }
 

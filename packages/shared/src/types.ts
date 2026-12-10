@@ -101,11 +101,22 @@ export interface ServiceDependency {
 // ─── Request Types ──────────────────────────────────────────────────
 
 /**
- * GET /api/v1/requests item shape — MUST match the WebSocket
- * `new_request` payload exactly. This is the contract that prevents
- * frontend/backend shape drift (dev5 §6.5, audit MUST FIX #5).
+ * GET /api/v1/requests item shape — matches the WebSocket `new_request` payload.
  */
 export interface RequestSummary {
+  traceId: string;
+  method: string;
+  path: string;
+  statusCode: number | null;
+  durationMs: number | null;
+  timestamp: string;
+  services: string[];
+  rootService: string;
+  hasError: boolean;
+  state?: "pending" | "completed" | "aborted";
+}
+
+export interface LegacyRequestSummary {
   trace_id: string;
   method: string;
   path: string;
@@ -203,7 +214,188 @@ export interface ComparisonResult {
 
 // ─── Topology Types ─────────────────────────────────────────────────
 
+export type FailureRole = "root_cause" | "propagated" | "recovered" | "ok";
+
+export type TopologyGranularity = "service" | "endpoint";
+
 export interface TopologyNode {
+  id: string;
+  label: string;
+  /** Derived at ingest from span attributes, never from the service name. */
+  kind: "gateway" | "service" | "database" | "cache" | "queue" | "external" | null;
+  serviceName?: string;
+  spanCount: number;
+  errorCount: number;
+  avgDurationMs: number;
+  p95DurationMs: number;
+  state?: "ok" | "slow" | "error";
+}
+
+export interface TopologyEdgeOperation {
+  operation: string;
+  count: number;
+  errorCount: number;
+}
+
+export interface TopologyEdge {
+  source: string;
+  target: string;
+  requestCount: number;
+  errorCount: number;
+  avgDurationMs: number;
+  p95DurationMs: number;
+  topOperations?: TopologyEdgeOperation[];
+}
+
+export interface TopologySnapshot {
+  granularity?: TopologyGranularity;
+  nodes: TopologyNode[];
+  edges: TopologyEdge[];
+}
+
+export interface TracePathEdge {
+  source: string;
+  target: string;
+  operation: string;
+  status: "ok" | "error";
+  statusCode: number | null;
+  durationMs: number;
+  startOffsetMs?: number;
+  errorMessage?: string | null;
+}
+
+export interface FailureChainEntry {
+  nodeId: string;
+  label: string;
+  operation: string;
+  statusCode: number | null;
+  errorMessage: string | null;
+  role: FailureRole;
+}
+
+export interface TracePathStep {
+  id?: string;
+  label?: string;
+  serviceName: string;
+  kind?: TopologyNode["kind"];
+  isVirtualLeaf?: boolean;
+  representativeOperation: string;
+  spanCount: number;
+  errorCount: number;
+  /** Wall-clock window for this service, including time awaiting downstream calls. */
+  totalDurationMs: number | null;
+  /** Time actually spent in this service, excluding downstream work. */
+  selfTimeMs: number | null;
+  status: "ok" | "error";
+  failureRole?: FailureRole;
+  errorSummary?: string | null;
+  httpStatusCode?: number | null;
+  order: number;
+}
+
+export interface TracePath {
+  traceId: string;
+  path: TracePathStep[];
+  edges?: TracePathEdge[];
+  rootCauseNodeIds?: string[];
+  failureChain?: FailureChainEntry[];
+}
+
+export interface TraceNodeOutboundCall {
+  target: string;
+  targetKind?: TopologyNode["kind"];
+  operation: string;
+  status: "ok" | "error";
+  statusCode: number | null;
+  durationMs: number;
+  errorMessage?: string | null;
+}
+
+export interface TraceNodeDetail {
+  nodeId: string;
+  nodeType: string;
+  serviceName: string;
+  operationName?: string;
+  spanCount: number;
+  firstSpanStart: string;
+  lastSpanEnd: string;
+  totalDurationMs: number;
+  status: "ok" | "error";
+  failureRole?: FailureRole;
+  errorCount: number;
+  errorSummary?: string | null;
+  outboundCalls?: TraceNodeOutboundCall[];
+  spans: Array<{
+    spanId: string;
+    operationName: string;
+    spanType: string;
+    status: string;
+    statusMessage?: string | null;
+    startTime: string;
+    endTime: string;
+    durationMs: number;
+    attributes: Record<string, unknown>;
+  }>;
+  logs: Array<{
+    timestamp: string;
+    level: string;
+    service: string;
+    message: string;
+    spanId?: string;
+    attributes: Record<string, unknown>;
+  }>;
+}
+
+export interface ReplayResult {
+  replayId: string;
+  originalTraceId: string;
+  url: string;
+  method: string;
+  status: "completed" | "failed";
+  statusCode: number | null;
+  durationMs: number;
+  responseHeaders: Record<string, string>;
+  responseBody: string | null;
+  error?: string;
+  original: { statusCode: number | null; durationMs: number | null; body: string | null };
+  timestamp: string;
+}
+
+export interface DiscoveredEndpoint {
+  serviceName: string;
+  method: string;
+  path: string;
+  source: "observed" | "spec" | "probe";
+  observationCount: number;
+  lastStatusCode: number | null;
+  lastDurationMs: number | null;
+}
+
+export interface ProbeResult {
+  dryRun: boolean;
+  target: string;
+  plannedCount: number;
+  executedCount?: number;
+  planned?: Array<{ method: string; path: string; url: string }>;
+  results: Array<{
+    method: string;
+    path: string;
+    url: string;
+    statusCode?: number;
+    durationMs?: number;
+    error?: string;
+  }>;
+}
+
+export interface PlatformConfig {
+  version: string;
+  product: { name: string | null; baseUrl: string | null };
+  ingest: { otlpHttpUrl: string | null; otlpGrpcUrl: string | null; directOtlpPath: string };
+  features: { allowMutatingProbes: boolean };
+  serverTime: string;
+}
+
+export interface LegacyTopologyNode {
   id: string;
   label: string;
   type: "service" | "database" | "cache" | "external";
@@ -212,7 +404,7 @@ export interface TopologyNode {
   avg_duration_ms: number;
 }
 
-export interface TopologyEdge {
+export interface LegacyTopologyEdge {
   source: string;
   target: string;
   type: "http" | "database" | "cache" | "external";
@@ -230,60 +422,104 @@ export interface TopologyResult {
 // ─── API Response Types ─────────────────────────────────────────────
 
 export interface PaginatedResponse<T> {
-  requests: T[];
+  data: T[];
   pagination: {
     page: number;
     limit: number;
     total: number;
-    pages: number;
+    totalPages: number;
   };
 }
 
 export interface TraceDetailResponse {
-  trace: Trace;
-  spans: Span[];
-  logs: LogEvent[];
-  db_queries: Array<{
-    span_id: string;
+  traceId: string;
+  method: string | null;
+  path: string | null;
+  statusCode: number | null;
+  durationMs: number;
+  timestamp: string;
+  rootService: string;
+  requestBody: unknown;
+  responseBody: unknown;
+  requestHeaders: Record<string, string> | null;
+  responseHeaders: Record<string, string> | null;
+  spans: Array<{
+    spanId: string;
+    parentSpanId: string | null;
+    service: string;
+    operation: string;
+    kind: string;
+    startTime: string;
+    endTime: string;
+    durationMs: number;
+    status: string;
+    statusCode?: number;
+    attributes: Record<string, unknown>;
+  }>;
+  logs: Array<{
+    timestamp: string;
+    level: string;
+    service: string;
+    message: string;
+    traceId: string;
+    spanId?: string;
+    attributes: Record<string, unknown>;
+  }>;
+  dbQueries: Array<{
+    spanId: string;
+    service: string;
     operation: string;
     table: string;
     statement: string;
-    duration_ms: number;
+    durationMs: number;
     status: string;
-    service_name: string;
   }>;
-  external_calls: Array<{
-    span_id: string;
+  externalCalls: Array<{
+    spanId: string;
+    service: string;
     method: string;
     url: string;
-    status_code: number;
-    duration_ms: number;
+    statusCode?: number;
+    durationMs: number;
     status: string;
-    service_name: string;
   }>;
 }
 
 export interface WaterfallResponse {
-  trace_id: string;
-  total_duration_ms: number;
-  spans: WaterfallSpan[];
+  traceId: string;
+  totalDurationMs: number;
+  startTimestamp: string;
+  spans: Array<{
+    spanId: string;
+    parentSpanId: string | null;
+    service: string;
+    operation: string;
+    kind: string;
+    startOffsetMs: number;
+    durationMs: number;
+    percentageOfTotal: number;
+    depth: number;
+    order: number;
+    status: "OK" | "ERROR";
+    statusCode?: number;
+    attributes: Record<string, unknown>;
+  }>;
 }
 
 export interface LogsResponse {
-  trace_id: string;
-  logs: LogEvent[];
-  total: number;
+  traceId: string;
+  logs: Array<{
+    timestamp: string;
+    level: string;
+    service: string;
+    message: string;
+    traceId: string;
+    spanId?: string;
+    attributes: Record<string, unknown>;
+  }>;
 }
 
-export interface ReplayResponse {
-  replay_session: {
-    id: string;
-    original_trace_id: string;
-    replay_trace_id: string | null;
-    status: ReplaySession["status"];
-    created_at: string;
-  };
-}
+export interface ReplayResponse extends ReplayResult {}
 
 export interface CompareRequest {
   trace_id_a: string;
@@ -293,12 +529,8 @@ export interface CompareRequest {
 // ─── Error Types ────────────────────────────────────────────────────
 
 export interface ApiError {
-  error: {
-    type: string;
-    title: string;
-    status: number;
-    detail: string;
-  };
+  error: string;
+  detail?: string;
 }
 
 // ─── WebSocket Event Types ──────────────────────────────────────────
@@ -309,10 +541,11 @@ export interface ApiError {
  * this is enforced by using the same type (dev5 §6.5, audit MUST FIX #5).
  */
 export type WSEvent =
-  | { type: "new_request"; data: RequestSummary }
+  | { type: "new_request"; data: RequestSummary; timestamp?: string }
   | {
       type: "trace_update";
-      data: { trace_id: string; spans: Span[]; logs: LogEvent[] };
+      data: RequestSummary;
+      timestamp?: string;
     }
   | {
       type: "replay_progress";

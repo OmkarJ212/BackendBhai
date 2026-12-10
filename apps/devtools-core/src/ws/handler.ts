@@ -6,12 +6,30 @@ export class WebSocketHandler {
   private clients = new Set<SocketStream>();
   private subscriptions = new Map<SocketStream, Set<string>>();
 
-  handleConnection(connection: SocketStream, request: FastifyRequest) {
+  private safeSend(socket: SocketStream['socket'], data: string) {
+    try {
+      socket.send(data);
+    } catch {
+      // Ignore send errors on closing or broken sockets
+    }
+  }
+
+  private safeIsoTimestamp(val: unknown): string {
+    const ms = Number(val);
+    if (!Number.isFinite(ms)) return new Date().toISOString();
+    try {
+      return new Date(ms).toISOString();
+    } catch {
+      return new Date().toISOString();
+    }
+  }
+
+  handleConnection(connection: SocketStream, _request: FastifyRequest) {
     this.clients.add(connection);
     this.subscriptions.set(connection, new Set());
     
     // 1. Send connected event
-    connection.socket.send(JSON.stringify({
+    this.safeSend(connection.socket, JSON.stringify({
       type: 'connected',
       data: {
         serverVersion: '0.1.0',
@@ -20,15 +38,17 @@ export class WebSocketHandler {
       timestamp: new Date().toISOString()
     }));
 
-    connection.socket.on('close', () => {
+    const cleanup = () => {
       this.clients.delete(connection);
       this.subscriptions.delete(connection);
-    });
+    };
+    connection.socket.on('close', cleanup);
+    connection.socket.on('error', cleanup);
     
     connection.socket.on('message', (message: string) => {
       const text = message.toString();
       if (text === 'ping') {
-        connection.socket.send('pong');
+        this.safeSend(connection.socket, 'pong');
         return;
       }
       try {
@@ -44,27 +64,42 @@ export class WebSocketHandler {
     });
   }
 
-  broadcastNewRequest(trace: StoredTraceSummary) {
-    const summary = {
+  private buildSummary(trace: StoredTraceSummary) {
+    return {
       traceId: trace.id,
       method: trace.method,
       path: trace.path,
       statusCode: trace.status_code,
       durationMs: Number(trace.duration_ms),
-      timestamp: new Date(Number(trace.start_time)).toISOString(),
+      timestamp: this.safeIsoTimestamp(trace.start_time),
       services: trace.services || [],
       rootService: trace.root_service,
       hasError: (trace.status_code ?? 0) >= 400 || trace.status === 'error'
     };
+  }
 
+  broadcastNewRequest(trace: StoredTraceSummary) {
     const payload = JSON.stringify({
       type: 'new_request',
-      data: summary,
+      data: this.buildSummary(trace),
       timestamp: new Date().toISOString()
     });
     for (const client of this.clients) {
       if (client.socket.readyState === 1 /* WebSocket.OPEN */) {
-        client.socket.send(payload);
+        this.safeSend(client.socket, payload);
+      }
+    }
+  }
+
+  broadcastTraceUpdate(trace: StoredTraceSummary) {
+    const payload = JSON.stringify({
+      type: 'trace_update',
+      data: this.buildSummary(trace),
+      timestamp: new Date().toISOString()
+    });
+    for (const client of this.clients) {
+      if (client.socket.readyState === 1 && this.subscriptions.get(client)?.has(trace.id)) {
+        this.safeSend(client.socket, payload);
       }
     }
   }

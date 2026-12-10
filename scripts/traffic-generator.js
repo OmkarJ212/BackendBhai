@@ -43,7 +43,7 @@ function randomItems() {
   const items = [];
   for (let i = 0; i < count; i++) {
     const product = randomItem(PRODUCTS);
-    items.push({ product_id: product.product_id, quantity: Math.floor(Math.random() * 3) + 1 });
+    items.push({ productId: product.product_id, qty: Math.floor(Math.random() * 3) + 1, price: product.price });
   }
   return items;
 }
@@ -74,7 +74,7 @@ async function placeOrder() {
     const res = await fetch(`${GATEWAY_URL}/api/orders`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...simHeaders(mode) },
-      body: JSON.stringify({ user_id: user, items }),
+      body: JSON.stringify({ userId: user, items }),
     });
 
     const data = await res.json();

@@ -12,6 +12,14 @@ const DATABASE_URL = process.env.DATABASE_URL || 'postgresql://app:secret@localh
 app.use(express.json());
 app.use(bodyCaptureMiddleware);
 
+app.use((req, res, next) => {
+  res.header('Access-Control-Allow-Origin', '*');
+  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization, traceparent');
+  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  if (req.method === 'OPTIONS') return res.sendStatus(200);
+  next();
+});
+
 // Injected outage. Recommendations degrade rather than fail when this is on,
 // which is the interesting thing to watch in the trace.
 app.use((req, res, next) => {

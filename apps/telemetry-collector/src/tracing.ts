@@ -19,18 +19,25 @@ export function initTracing(defaultServiceName: string = 'unknown-service'): Nod
   }
 
   const serviceName = process.env.SERVICE_NAME || defaultServiceName;
-  const otlpEndpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT || 'http://otel-collector:4318/v1/traces';
+  const rawEndpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT || 'http://otel-collector:4318/v1/traces';
+  const normalizedEndpoint = rawEndpoint.replace(/\/+$/, '');
+  const httpEndpoint = normalizedEndpoint.endsWith('/v1/traces')
+    ? normalizedEndpoint
+    : `${normalizedEndpoint}/v1/traces`;
 
   let traceExporter: any;
-  try {
-    if (otlpEndpoint.includes(':4317')) {
+  if (normalizedEndpoint.includes(':4317')) {
+    try {
       const { OTLPTraceExporter: OTLPGrpcTraceExporter } = require('@opentelemetry/exporter-trace-otlp-grpc');
-      traceExporter = new OTLPGrpcTraceExporter({ url: otlpEndpoint });
-    } else {
-      traceExporter = new OTLPHttpTraceExporter({ url: otlpEndpoint });
+      traceExporter = new OTLPGrpcTraceExporter({ url: normalizedEndpoint });
+    } catch (err) {
+      console.warn(
+        `[Tracing] Failed to load gRPC OTLP exporter for "${normalizedEndpoint}" (${err instanceof Error ? err.message : String(err)}). Falling back to HTTP exporter at "${httpEndpoint}".`
+      );
+      traceExporter = new OTLPHttpTraceExporter({ url: httpEndpoint });
     }
-  } catch {
-    traceExporter = new OTLPHttpTraceExporter({ url: otlpEndpoint });
+  } else {
+    traceExporter = new OTLPHttpTraceExporter({ url: httpEndpoint });
   }
 
   const resource = new Resource({
@@ -55,27 +62,58 @@ export function initTracing(defaultServiceName: string = 'unknown-service'): Nod
 
   try {
     sdkInstance.start();
-    console.log(`[Tracing] OpenTelemetry SDK initialized for service "${serviceName}" sending to "${otlpEndpoint}".`);
+    console.log(`[Tracing] OpenTelemetry SDK initialized for service "${serviceName}" sending to "${normalizedEndpoint}".`);
   } catch (error) {
     console.error(`[Tracing] Error starting OpenTelemetry SDK for service "${serviceName}":`, error);
   }
 
-  const handleShutdown = async (signal: string) => {
+  let isShuttingDown = false;
+  const handleShutdown = async (signal: NodeJS.Signals, listener: () => void) => {
+    if (isShuttingDown) {
+      return;
+    }
+    isShuttingDown = true;
     console.log(`[Tracing] Received ${signal}. Shutting down OpenTelemetry SDK...`);
+    const hasOtherListeners = process.listenerCount(signal) > 1;
     if (sdkInstance) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        await sdkInstance.shutdown();
-        console.log('[Tracing] OpenTelemetry SDK shutdown successfully.');
+        await Promise.race([
+          sdkInstance.shutdown().then(() => {
+            console.log('[Tracing] OpenTelemetry SDK shutdown successfully.');
+          }),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(() => {
+              console.warn('[Tracing] OpenTelemetry SDK shutdown timed out after 3000ms.');
+              resolve();
+            }, 3000);
+            timer.unref?.();
+          })
+        ]);
       } catch (err) {
         console.error('[Tracing] Error shutting down OpenTelemetry SDK:', err);
       } finally {
-        process.exit(0);
+        if (timer) clearTimeout(timer);
+      }
+    }
+    if (!hasOtherListeners) {
+      process.removeListener(signal, listener);
+      if (process.platform === 'win32') {
+        process.exit(signal === 'SIGINT' ? 130 : 143);
+      }
+      try {
+        process.kill(process.pid, signal);
+      } catch {
+        process.exit(signal === 'SIGINT' ? 130 : 143);
       }
     }
   };
 
-  process.on('SIGTERM', () => handleShutdown('SIGTERM'));
-  process.on('SIGINT', () => handleShutdown('SIGINT'));
+  const onSigterm = () => { void handleShutdown('SIGTERM', onSigterm); };
+  const onSigint = () => { void handleShutdown('SIGINT', onSigint); };
+
+  process.on('SIGTERM', onSigterm);
+  process.on('SIGINT', onSigint);
 
   return sdkInstance;
 }

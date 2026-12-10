@@ -10,7 +10,7 @@ services:
     volumes:
       - ./infrastructure/db/ecommerce:/docker-entrypoint-initdb.d/ecommerce
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app -d devtools && pg_isready -U app -d ecommerce"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-app} -d devtools && pg_isready -U ${POSTGRES_USER:-app} -d ecommerce"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -47,7 +47,7 @@ services:
       CATALOG_SERVICE_URL: http://catalog-service:3004
       REVIEW_SERVICE_URL: http://review-service:3005
       RECOMMENDATION_SERVICE_URL: http://recommendation-service:3006
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318/v1/traces
     depends_on:
       - auth-service
       - order-service
@@ -63,7 +63,7 @@ services:
     environment:
       SERVICE_NAME: auth-service
       PORT: 3001
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318/v1/traces
     depends_on:
       - otel-collector
 
@@ -77,10 +77,10 @@ services:
     environment:
       SERVICE_NAME: order-service
       PORT: 3002
-      DATABASE_URL: postgresql://app:secret@postgres:5432/ecommerce
+      DATABASE_URL: postgresql://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-secret}@postgres:5432/ecommerce
       REDIS_URL: redis://redis:6379
       PAYMENT_SERVICE_URL: http://payment-service:3003
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318/v1/traces
     depends_on:
       postgres:
         condition: service_healthy
@@ -102,7 +102,7 @@ services:
       SERVICE_NAME: payment-service
       PORT: 3003
       MOCK_PAYMENT_URL: http://mock-payment-api:4000
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318/v1/traces
     depends_on:
       - mock-payment-api
       - otel-collector
@@ -116,8 +116,6 @@ services:
       - "4000:4000"
     environment:
       PORT: 4000
-    volumes:
-      - ./mocks/payment-api:/home/wiremock
 
   # ─────────────────────────────────────────────
   # Master Error Injector Dashboard (:4002)
@@ -134,9 +132,9 @@ services:
     environment:
       SERVICE_NAME: catalog-service
       PORT: 3004
-      DATABASE_URL: postgresql://app:secret@postgres:5432/ecommerce
+      DATABASE_URL: postgresql://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-secret}@postgres:5432/ecommerce
       REDIS_URL: redis://redis:6379
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318/v1/traces
     depends_on:
       postgres:
         condition: service_healthy
@@ -155,8 +153,8 @@ services:
     environment:
       SERVICE_NAME: review-service
       PORT: 3005
-      DATABASE_URL: postgresql://app:secret@postgres:5432/ecommerce
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      DATABASE_URL: postgresql://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-secret}@postgres:5432/ecommerce
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318/v1/traces
     depends_on:
       postgres:
         condition: service_healthy
@@ -175,7 +173,7 @@ services:
       PORT: 3006
       CATALOG_SERVICE_URL: http://catalog-service:3004
       REVIEW_SERVICE_URL: http://review-service:3005
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318/v1/traces
     depends_on:
       catalog-service:
         condition: service_started

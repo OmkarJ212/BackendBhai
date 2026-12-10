@@ -17,6 +17,14 @@ const CACHE_TTL_SECONDS = 30;
 app.use(express.json());
 app.use(bodyCaptureMiddleware);
 
+app.use((req, res, next) => {
+  res.header('Access-Control-Allow-Origin', '*');
+  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization, traceparent');
+  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  if (req.method === 'OPTIONS') return res.sendStatus(200);
+  next();
+});
+
 // Injected outage. Health stays up so the Ops Console can still show the service
 // as running while its API is deliberately failing.
 app.use((req, res, next) => {

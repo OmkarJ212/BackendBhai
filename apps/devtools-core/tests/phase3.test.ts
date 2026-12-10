@@ -8,11 +8,14 @@ describe('Phase 3: Core Read APIs', () => {
 
   beforeAll(async () => {
     vi.spyOn(pool, 'query').mockImplementation((queryText: any) => {
-      if (queryText.includes('SELECT COUNT(*) FROM request_summary')) {
+      if (queryText.includes('SELECT COUNT(*) FROM traces')) {
         return Promise.resolve({ rows: [{ count: '1' }] } as any);
       }
-      if (queryText.includes('FROM request_summary')) {
-        return Promise.resolve({ rows: [{ trace_id: '123', status_code: 200, start_time: '1725345600000', error_count: 0 }] } as any);
+      if (queryText.includes('FROM traces t')) {
+        return Promise.resolve({ rows: [{ trace_id: '123', status_code: 200, start_time: '1725345600000' }] } as any);
+      }
+      if (queryText.includes('WHERE trace_id = ANY')) {
+        return Promise.resolve({ rows: [] } as any);
       }
       if (queryText.includes('FROM traces WHERE id')) {
         return Promise.resolve({ rows: [{ id: '123', start_time: '1725345600000' }] } as any);

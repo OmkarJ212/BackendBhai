@@ -17,15 +17,15 @@ services:
     ports:
       - "5433:5432"
     environment:
-      POSTGRES_USER: app
-      POSTGRES_PASSWORD: secret
+      POSTGRES_USER: ${POSTGRES_USER:-app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-secret}
       POSTGRES_DB: devtools
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./infrastructure/db/init.sh:/docker-entrypoint-initdb.d/000_init_databases.sh
       - ./infrastructure/db/devtools:/docker-entrypoint-initdb.d/devtools
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app -d devtools"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-app} -d devtools"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -57,7 +57,7 @@ services:
     ports:
       - "4001:4001"
     environment:
-      DATABASE_URL: postgresql://app:secret@postgres:5432/devtools
+      DATABASE_URL: postgresql://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-secret}@postgres:5432/devtools
       PORT: 4001
       NODE_ENV: development
       # Advertised to the UI so an operator can see where to send telemetry.

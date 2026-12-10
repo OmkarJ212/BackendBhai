@@ -13,7 +13,7 @@ CREATE TABLE traces (
     root_service    VARCHAR(128) NOT NULL,
     start_time      BIGINT NOT NULL,
     end_time        BIGINT NOT NULL,
-    duration_ms     INTEGER GENERATED ALWAYS AS (end_time - start_time) STORED,
+    duration_ms     BIGINT GENERATED ALWAYS AS (end_time - start_time) STORED,
     status          VARCHAR(16) NOT NULL DEFAULT 'ok',
     method          VARCHAR(16),
     path            VARCHAR(1024),
@@ -23,8 +23,9 @@ CREATE TABLE traces (
     response_headers JSONB DEFAULT '{}',
     response_body   TEXT,
     response_size   INTEGER,
-    services        JSONB DEFAULT '[]',
+    services        TEXT[] DEFAULT '{}',
     metadata        JSONB DEFAULT '{}',
+    summary_priority SMALLINT NOT NULL DEFAULT 1,
     created_at      TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -50,7 +51,7 @@ CREATE TABLE spans (
     span_type       VARCHAR(32) NOT NULL,
     start_time      BIGINT NOT NULL,
     end_time        BIGINT NOT NULL,
-    duration_ms     INTEGER GENERATED ALWAYS AS (end_time - start_time) STORED,
+    duration_ms     BIGINT GENERATED ALWAYS AS (end_time - start_time) STORED,
     status          VARCHAR(16) NOT NULL DEFAULT 'ok',
     status_message  TEXT,
     attributes      JSONB DEFAULT '{}',
@@ -66,6 +67,8 @@ CREATE INDEX idx_spans_span_type ON spans(span_type);
 CREATE INDEX idx_spans_trace_service ON spans(trace_id, service_name);
 CREATE INDEX idx_spans_start_time ON spans(start_time);
 CREATE INDEX idx_spans_attributes ON spans USING GIN(attributes);
+CREATE INDEX idx_spans_type_service ON spans(span_type, service_name);
+CREATE INDEX idx_spans_type_start_time ON spans(span_type, start_time DESC);
 
 -- ─── Span Events ────────────────────────────────────────────────────
 
@@ -84,15 +87,18 @@ CREATE INDEX idx_span_events_span_id ON span_events(span_id);
 CREATE TABLE log_events (
     id SERIAL PRIMARY KEY,
     trace_id VARCHAR(64) REFERENCES traces(id) ON DELETE SET NULL,
+    span_id VARCHAR(64),
     service_name VARCHAR(128) NOT NULL,
     "level" VARCHAR(16) NOT NULL,
     message TEXT NOT NULL,
     attributes JSONB DEFAULT '{}',
     "timestamp" BIGINT NOT NULL,
-    created_at TIMESTAMPTZ DEFAULT NOW()
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE(trace_id, span_id, "timestamp", message)
 );
 
 CREATE INDEX idx_log_events_trace_id ON log_events(trace_id);
+CREATE INDEX idx_log_events_span_id ON log_events(span_id);
 CREATE INDEX idx_log_events_service_name ON log_events(service_name);
 CREATE INDEX idx_log_events_level ON log_events(level);
 CREATE INDEX idx_log_events_timestamp ON log_events("timestamp" DESC);
@@ -103,6 +109,7 @@ CREATE INDEX idx_log_events_message ON log_events USING GIN(to_tsvector('english
 
 CREATE TABLE services (
     name VARCHAR(128) PRIMARY KEY,
+    kind VARCHAR(32),
     version VARCHAR(64) DEFAULT '1.0.0',
     environment VARCHAR(64) DEFAULT 'hackathon-demo',
     request_count INTEGER DEFAULT 0,
@@ -111,6 +118,29 @@ CREATE TABLE services (
     last_seen TIMESTAMPTZ,
     first_seen TIMESTAMPTZ DEFAULT NOW()
 );
+
+CREATE INDEX idx_services_kind ON services(kind);
+
+-- ─── Discovered Endpoints ───────────────────────────────────────────
+
+CREATE TABLE discovered_endpoints (
+    id                SERIAL PRIMARY KEY,
+    service_name      VARCHAR(128) NOT NULL,
+    method            VARCHAR(16)  NOT NULL,
+    path              VARCHAR(1024) NOT NULL,
+    source            VARCHAR(16)  NOT NULL,
+    base_url          VARCHAR(1024),
+    observation_count INTEGER DEFAULT 0,
+    last_status_code  INTEGER,
+    last_duration_ms  INTEGER,
+    last_probed_at    TIMESTAMPTZ,
+    first_seen        TIMESTAMPTZ DEFAULT NOW(),
+    last_seen         TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE (service_name, method, path)
+);
+
+CREATE INDEX idx_discovered_endpoints_service ON discovered_endpoints(service_name);
+CREATE INDEX idx_discovered_endpoints_source ON discovered_endpoints(source);
 
 -- ─── Service Dependencies ───────────────────────────────────────────
 

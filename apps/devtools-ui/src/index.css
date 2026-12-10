@@ -1,30 +1,216 @@
 @import "tailwindcss";
 
 @theme {
+  /* Core BackendBhai Warm Earth Palette (strictly preserved) */
   --color-earth-base: #FDFBF7;
   --color-earth-border: #EFEBE4;
   --color-earth-text: #2D241B;
   --color-earth-muted: #8C8276;
   --color-earth-accent: #5C4033;
   --color-earth-error: #E01627;
-  --color-earth-success: #47E03F;
-  /* Amber for a hop that succeeded but took too long — slow is its own state,
-     not a mild error, so it needs its own colour. */
+  --color-earth-success: #15803D;
   --color-earth-warning: #E08A00;
   --color-earth-terminal: #4A3B32;
+
+  /* Derived Warm Earth Surface & Contrast Steps */
+  --color-earth-surface: #FFFFFF;
+  --color-earth-subtle: #F7F3EC;
+  --color-earth-hover: #F2ECE2;
+  --color-earth-border-strong: #DFD6C9;
+  --color-earth-secondary: #685E54;
 }
 
-/* Dashes travelling along an edge, showing the direction a call flowed.
-   Must live here: the Tailwind v3 config file that used to declare it is never
-   read by v4, so this animation was silently static. */
+:root {
+  --ease-fluid: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-micro: 120ms;
+  --dur-ui: 180ms;
+  --dur-panel: 220ms;
+  --sidebar-w: 308px;
+  --workbench-h: 312px;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--color-earth-base);
+  color: var(--color-earth-text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tactile warm dot-matrix grid locked 1:1 with canvas camera transforms */
+.topology-grid-bg {
+  background-color: var(--color-earth-base);
+  background-image: radial-gradient(circle, rgba(140, 130, 118, 0.24) 1px, transparent 1px);
+  background-size: var(--grid-size, 24px) var(--grid-size, 24px);
+  background-position: var(--grid-x, 0px) var(--grid-y, 0px);
+}
+
+/* Smooth energy dashes along active trace edges */
 @keyframes flow {
   to {
     stroke-dashoffset: -150;
   }
 }
 
+.edge-flow-active {
+  animation: flow 2.1s linear infinite;
+}
+
+/* Calm, restrained panel entrance (14px max travel, zero bounce) */
+@keyframes slideInRightSubtle {
+  from {
+    opacity: 0;
+    transform: translate3d(14px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.panel-enter-right {
+  animation: slideInRightSubtle var(--dur-panel) var(--ease-fluid) both;
+}
+
+@keyframes modalEnterSubtle {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.modal-enter {
+  animation: modalEnterSubtle 160ms var(--ease-fluid) both;
+}
+
+@keyframes backdropFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.backdrop-enter {
+  animation: backdropFade 120ms ease-out both;
+}
+
+/* Smooth height collapse without layout snap (for active trace strip) */
+.collapse-grid {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows var(--dur-panel) var(--ease-fluid), opacity var(--dur-ui) ease-out;
+}
+
+.collapse-grid[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.collapse-grid-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* Subtle single-pass arrival tint for live streamed traffic rows */
+@keyframes rowArrive {
+  0% {
+    background-color: rgba(92, 64, 51, 0.10);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.row-arrive {
+  animation: rowArrive 450ms ease-out;
+}
+
+/* Node card transitions without permanent will-change so Chromium re-rasterizes text crisply when zoomed */
+.topology-node-card {
+  transition:
+    left 220ms var(--ease-fluid),
+    top 220ms var(--ease-fluid),
+    opacity var(--dur-ui) ease-out,
+    box-shadow var(--dur-micro) ease-out,
+    border-color var(--dur-micro) ease-out;
+}
+
+/* Quiet custom scrollbars in warm earth tones */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(140, 130, 118, 0.35) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: rgba(140, 130, 118, 0.32);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(92, 64, 51, 0.5);
+}
+
+/* Tactile micro press without bounce */
+.btn-tactile {
+  transition:
+    background-color var(--dur-micro) ease-out,
+    border-color var(--dur-micro) ease-out,
+    color var(--dur-micro) ease-out,
+    opacity var(--dur-micro) ease-out,
+    transform var(--dur-micro) var(--ease-fluid);
+}
+
+.btn-tactile:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+/* Subtle workbench toggle transition (disabled during active RAF drag) */
+.workbench-dock {
+  transition: height var(--dur-panel) var(--ease-fluid);
+}
+
+.workbench-dock[data-resizing="true"] {
+  transition: none !important;
+}
+
+.sidebar-rail {
+  width: var(--sidebar-w);
+  transition: width var(--dur-panel) var(--ease-fluid);
+}
+
+.sidebar-rail[data-resizing="true"] {
+  transition: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

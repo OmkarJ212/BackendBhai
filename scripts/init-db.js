@@ -25,7 +25,7 @@ async function runWithPg() {
   }
 
   const host = process.env.DB_HOST || 'localhost';
-  const port = process.env.DB_PORT || 5432;
+  const port = process.env.DB_PORT || 5433;
   const user = process.env.POSTGRES_USER || 'app';
   const password = process.env.POSTGRES_PASSWORD || 'secret';
 

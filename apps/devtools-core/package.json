@@ -15,7 +15,7 @@
     "prepack": "npm run build && npm --prefix ../devtools-ui run build -- --outDir ../devtools-core/dist/public --emptyOutDir",
     "start": "node dist/index.js",
     "test": "vitest run",
-    "seed": "tsx src/fixtures/seed.ts"
+    "seed": "node ../../scripts/seed.js"
   },
   "publishConfig": { "access": "public" },
   "dependencies": {

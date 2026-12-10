@@ -3,12 +3,14 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
-import { requestPath, requestSummary, requestTopology } from './dashboard';
+import { requestNodeDetail, requestPath, requestSummary, requestTopology } from './dashboard';
+import { parseOtlpJsonTraces } from './otlp-local';
 import { parseObservation, RequestStore } from './store';
 import type { RequestObservation } from './types';
 
 const host = '127.0.0.1';
 const maxBatchBytes = 128 * 1024;
+const maxOtlpBytes = 512 * 1024;
 
 function sendJson(reply: ServerResponse, data: unknown) {
   reply.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify(data));
@@ -49,9 +51,12 @@ export async function startLocalInspector(port: number, unref = false) {
   const store = new RequestStore();
   const clients = new Set<ServerResponse>();
   let authority: string;
+  const allowedHosts = new Set<string>();
+  const allowedOrigins = new Set<string>();
 
-  const publish = (observation: RequestObservation) => {
-    if (!store.accept(observation)) return;
+  const publish = (observation: RequestObservation, fromOtlp = false) => {
+    const accepted = fromOtlp ? store.acceptOtlp(observation) : store.accept(observation);
+    if (!accepted) return;
     const event = `data: ${JSON.stringify({ type: 'new_request', data: requestSummary(observation) })}\n\n`;
     for (const client of clients) {
       // Bound the write buffer when a tab stops reading updates.
@@ -61,8 +66,8 @@ export async function startLocalInspector(port: number, unref = false) {
   };
 
   const handle = async (request: IncomingMessage, reply: ServerResponse) => {
-    const { origin } = request.headers;
-    if (request.headers.host !== authority || (origin && origin !== `http://${authority}`)) {
+    const { host: reqHost, origin } = request.headers;
+    if (!reqHost || !allowedHosts.has(reqHost) || (origin && !allowedOrigins.has(origin))) {
       reply.writeHead(403).end();
       return;
     }
@@ -87,6 +92,29 @@ export async function startLocalInspector(port: number, unref = false) {
       return;
     }
 
+    if (path === '/v1/traces' && request.method === 'POST') {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      const stream = request.iterator({ destroyOnReturn: false });
+      for await (const chunk of stream) {
+        size += chunk.length;
+        if (size > maxOtlpBytes) {
+          reply.writeHead(413, { connection: 'close' }).end();
+          return;
+        }
+        chunks.push(chunk);
+      }
+      try {
+        const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const observations = parseOtlpJsonTraces(payload);
+        for (const obs of observations) publish(obs, true);
+        sendJson(reply, { partialSuccess: null });
+      } catch {
+        reply.writeHead(400).end(JSON.stringify({ error: 'Invalid OTLP/JSON trace payload' }));
+      }
+      return;
+    }
+
     if (request.method !== 'GET') {
       reply.writeHead(405).end();
       return;
@@ -99,14 +127,25 @@ export async function startLocalInspector(port: number, unref = false) {
     }
 
     if (path === '/api/v1/topology') {
-      sendJson(reply, { data: requestTopology(store.snapshot()) });
+      const granularity = url.searchParams.get('granularity') === 'endpoint' ? 'endpoint' : 'service';
+      sendJson(reply, { data: requestTopology(store.snapshot(), granularity) });
       return;
     }
 
-    const traceId = path.match(/^\/api\/v1\/traces\/([\da-f-]{36})\/path$/)?.[1];
+    const traceId = path.match(/^\/api\/v1\/traces\/([\da-f-]{16,64})\/path$/i)?.[1];
     if (traceId) {
       const observation = store.get(traceId);
       if (observation) sendJson(reply, requestPath(observation));
+      else reply.writeHead(404).end();
+      return;
+    }
+
+    const nodeMatch = path.match(/^\/api\/v1\/traces\/([\da-f-]{16,64})\/node\/(.+)$/i);
+    if (nodeMatch) {
+      const observation = store.get(nodeMatch[1]);
+      const nodeId = decodeURIComponent(nodeMatch[2]);
+      const detail = observation ? requestNodeDetail(observation, nodeId) : null;
+      if (detail) sendJson(reply, detail);
       else reply.writeHead(404).end();
       return;
     }
@@ -119,7 +158,14 @@ export async function startLocalInspector(port: number, unref = false) {
       reply.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
       reply.write('data: {"type":"connected"}\n\n');
       clients.add(reply);
-      reply.once('close', () => clients.delete(reply));
+      const dropClient = () => {
+        clients.delete(reply);
+      };
+      reply.once('close', dropClient);
+      reply.once('error', () => {
+        dropClient();
+        reply.destroy();
+      });
       return;
     }
 
@@ -158,6 +204,14 @@ export async function startLocalInspector(port: number, unref = false) {
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Inspector address unavailable');
   authority = `${host}:${address.port}`;
+  for (const hostname of ['127.0.0.1', 'localhost', '[::1]']) {
+    allowedHosts.add(`${hostname}:${address.port}`);
+    allowedOrigins.add(`http://${hostname}:${address.port}`);
+    if (address.port === 80) {
+      allowedHosts.add(hostname);
+      allowedOrigins.add(`http://${hostname}`);
+    }
+  }
 
   if (unref) {
     server.unref();

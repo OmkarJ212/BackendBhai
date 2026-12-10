@@ -18,5 +18,8 @@ export function sendRepositoryError(
       detail: 'The telemetry database is unavailable. Retry once the database is reachable.'
     });
   }
-  return reply.status(500).send({ error: message });
+  return reply.status(500).send({
+    error: message,
+    ...(err?.message ? { detail: String(err.message) } : {})
+  });
 }

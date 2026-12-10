@@ -45,9 +45,17 @@ export async function initializeDatabase(server: FastifyInstance) {
 
 export async function buildServer(options: Pick<FastifyServerOptions, 'serverFactory'> = {}) {
   const fastify = Fastify({ logger: true, ...options });
-  await fastify.register(cors, { origin: '*' });
+  const corsOrigin = process.env.CORS_ORIGIN;
+  await fastify.register(cors, {
+    origin:
+      corsOrigin === '*'
+        ? true
+        : corsOrigin
+          ? corsOrigin.split(',').map((s) => s.trim())
+          : [/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/]
+  });
 
-  fastify.get('/health', async (request, reply) => {
+  fastify.get('/health', async (_request, reply) => {
     if (isStandalone) {
       return { status: 'ok', version: '0.1.0', mode: 'standalone', database: 'unavailable' };
     }
@@ -93,6 +101,13 @@ const start = async () => {
   }
 };
 
-if (import.meta.url.startsWith('file:') && process.argv[1] === fileURLToPath(import.meta.url)) {
+const isDirectRun =
+  import.meta.url.startsWith('file:') &&
+  Boolean(process.argv[1]) &&
+  (process.platform === 'win32'
+    ? path.resolve(process.argv[1]).toLowerCase() === path.resolve(fileURLToPath(import.meta.url)).toLowerCase()
+    : path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url)));
+
+if (isDirectRun) {
   start();
 }

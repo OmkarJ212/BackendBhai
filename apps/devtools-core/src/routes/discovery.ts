@@ -48,6 +48,12 @@ export default async function (fastify: FastifyInstance) {
       if (err?.code === 'INVALID_SPEC') {
         return reply.status(422).send({ error: err.message });
       }
+      if (err?.code === 'INVALID_URL') {
+        return reply.status(400).send({ error: err.message });
+      }
+      if (err?.code === 'FETCH_FAILED') {
+        return reply.status(502).send({ error: 'Failed to fetch OpenAPI document', detail: err.message });
+      }
       return sendRepositoryError(fastify, reply, err, 'Failed to import OpenAPI document');
     }
   });
@@ -79,7 +85,7 @@ export default async function (fastify: FastifyInstance) {
           safeMethods: Array.from(SAFE_METHODS)
         });
       }
-      if (err?.code === 'INVALID_PROBE') {
+      if (err?.code === 'INVALID_PROBE' || err?.code === 'INVALID_URL') {
         return reply.status(400).send({ error: err.message });
       }
       return sendRepositoryError(fastify, reply, err, 'Failed to probe endpoints');

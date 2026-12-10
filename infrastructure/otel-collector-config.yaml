@@ -17,6 +17,17 @@ processors:
     check_interval: 1s
     limit_percentage: 75
     spike_limit_percentage: 20
+  transform:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - set(attributes["http.request.header.authorization"], "**REDACTED**") where attributes["http.request.header.authorization"] != nil
+          - set(attributes["http.request.header.cookie"], "**REDACTED**") where attributes["http.request.header.cookie"] != nil
+          - set(attributes["http.request.header.set-cookie"], "**REDACTED**") where attributes["http.request.header.set-cookie"] != nil
+          - set(attributes["http.request.header.x-api-key"], "**REDACTED**") where attributes["http.request.header.x-api-key"] != nil
+          - set(attributes["http.request.header.x-auth-token"], "**REDACTED**") where attributes["http.request.header.x-auth-token"] != nil
+          - set(attributes["http.request.header.proxy-authorization"], "**REDACTED**") where attributes["http.request.header.proxy-authorization"] != nil
 
 exporters:
   # OTLP HTTP Export to DevTools core server per Architecture Decision D-003
@@ -36,7 +47,7 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [memory_limiter, batch]
+      processors: [memory_limiter, transform, batch]
       exporters: [otlphttp/devtools, debug]
     logs:
       receivers: [otlp]

@@ -10,13 +10,14 @@
 #
 # Defaults:
 #   DEVTOOLS_URL=http://localhost:4001
-#   DATABASE_URL=postgresql://app:secret@localhost:5432/devtools
+#   DATABASE_URL=postgresql://app:secret@localhost:5433/devtools
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEVTOOLS_URL="${1:-http://localhost:4001}"
-DATABASE_URL="${2:-postgresql://app:secret@localhost:5432/devtools}"
-FIXTURES_DIR="tests/fixtures"
+DATABASE_URL="${2:-postgresql://app:secret@localhost:5433/devtools}"
+FIXTURES_DIR="$SCRIPT_DIR/../tests/fixtures"
 
 # Colors
 RED='\033[0;31m'
@@ -66,8 +67,8 @@ for fixture in "$FIXTURES_DIR"/otlp-trace-*.json; do
         -H "Content-Type: application/json" \
         -d @"$fixture" 2>/dev/null)
 
-    HTTP_CODE=$(echo "$RESPONSE" | tail -1)
-    BODY=$(echo "$RESPONSE" | head -n -1)
+    HTTP_CODE=$(echo "$RESPONSE" | tail -n 1)
+    BODY=$(echo "$RESPONSE" | sed '$d')
 
     if [ "$HTTP_CODE" = "200" ] || [ "$HTTP_CODE" = "202" ]; then
         pass "Fixture accepted (HTTP $HTTP_CODE)"

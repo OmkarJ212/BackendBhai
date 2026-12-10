@@ -42,19 +42,46 @@ function getExportRequestType(): ProtobufType {
 // strings (startTimeUnixNano, which is read with parseInt).
 export function decodeProtobufTraces(buf: Buffer) {
   const type = getExportRequestType();
-  return type.toObject(type.decode(buf), {
-    bytes: String,
-    longs: String,
-    enums: Number,
-    defaults: false
-  });
+  try {
+    return type.toObject(type.decode(buf), {
+      bytes: String,
+      longs: String,
+      enums: Number,
+      defaults: false
+    });
+  } catch (err: any) {
+    throw new InvalidOtlpPayloadError(err?.message || 'Malformed protobuf OTLP payload');
+  }
+}
+
+class InvalidOtlpPayloadError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvalidOtlpPayloadError';
+  }
+}
+
+function firstNonWhitespaceByte(buf: Buffer): number | undefined {
+  for (let i = 0; i < buf.length; i++) {
+    const b = buf[i];
+    if (b !== 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d) return b;
+  }
+  return undefined;
 }
 
 function parseBinaryBody(buf: Buffer, contentType: string) {
-  // Prefer the declared content type; fall back to sniffing the first byte so a
+  // Prefer the declared content type; fall back to sniffing the first non-whitespace byte so a
   // sender with a missing or wrong header still gets decoded correctly.
-  const looksJson = contentType.includes('json') || buf[0] === 0x7b; // '{'
-  return looksJson ? JSON.parse(buf.toString('utf-8')) : decodeProtobufTraces(buf);
+  const firstByte = firstNonWhitespaceByte(buf);
+  const looksJson = contentType.includes('json') || firstByte === 0x7b; // '{'
+  if (!looksJson) {
+    return decodeProtobufTraces(buf);
+  }
+  try {
+    return JSON.parse(buf.toString('utf-8'));
+  } catch (err: any) {
+    throw new InvalidOtlpPayloadError(err?.message || 'Malformed OTLP JSON payload');
+  }
 }
 
 function makeHandler(fastify: FastifyInstance) {
@@ -65,11 +92,18 @@ function makeHandler(fastify: FastifyInstance) {
         payload = parseBinaryBody(payload, String(request.headers['content-type'] || ''));
       }
       if (typeof payload === 'string') {
-        payload = JSON.parse(payload);
+        try {
+          payload = JSON.parse(payload);
+        } catch (err: any) {
+          throw new InvalidOtlpPayloadError(err?.message || 'Malformed JSON payload');
+        }
       }
       await receiver.processOtlpTraces(payload);
       return reply.send({ partialSuccess: null });
-    } catch (err) {
+    } catch (err: any) {
+      if (err instanceof InvalidOtlpPayloadError) {
+        return reply.status(400).send({ error: 'Invalid OTLP payload', detail: err.message });
+      }
       return sendRepositoryError(fastify, reply, err, 'Failed to process traces');
     }
   };
@@ -88,7 +122,7 @@ export default async function (fastify: FastifyInstance) {
   fastify.post('/v1/traces', handler);
   fastify.post('/api/v1/telemetry/traces', handler);
 
-  fastify.post('/v1/logs', async (request, reply) => {
+  fastify.post('/v1/logs', async (_request, reply) => {
     return reply.send({ partialSuccess: null });
   });
 

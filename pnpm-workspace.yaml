@@ -3,6 +3,7 @@ packages:
   - "apps/*"
   - "apps/demo-store/*"
   - "services/*"
+  - "tests/*"
 
 # esbuild needs its postinstall to fetch the platform binary (Vite depends on it);
 # protobufjs's postinstall generates its runtime helpers.

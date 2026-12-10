@@ -2,21 +2,23 @@
 # Source: dev4.md §6.8
 # Author: Dev 5 (Abhinav) — drafted for Dev 4 to refine
 
+COMPOSE := docker compose -f docker-compose.yml -f docker-compose.demo.yml
+
 .PHONY: up down seed reset-db logs demo dev stop clean test
 
 # ─── Stack Management ────────────────────────────────────────────────
 
 up: ## Start the full stack
-	docker compose up --build
+	$(COMPOSE) up --build
 
 up-d: ## Start in detached mode
-	docker compose up -d --build
+	$(COMPOSE) up -d --build
 
 down: ## Stop everything
-	docker compose down
+	$(COMPOSE) down
 
 stop: ## Stop without removing containers
-	docker compose stop
+	$(COMPOSE) stop
 
 # ─── Database ────────────────────────────────────────────────────────
 
@@ -24,36 +26,36 @@ seed: ## Populate demo data (50+ diverse requests)
 	node scripts/seed.js
 
 reset-db: ## Drop and recreate both databases, then re-seed
-	docker compose down -v
-	docker compose up -d postgres redis
-	sleep 5
+	$(COMPOSE) down -v
+	$(COMPOSE) up -d postgres redis
+	node -e "setTimeout(()=>{}, 5000)"
 	node scripts/init-db.js
 	$(MAKE) seed
 
 # ─── Logs & Debug ────────────────────────────────────────────────────
 
 logs: ## Tail all service logs
-	docker compose logs -f
+	$(COMPOSE) logs -f
 
 logs-core: ## Tail DevTools server logs only
-	docker compose logs -f devtools-core
+	$(COMPOSE) logs -f devtools-core
 
 logs-otel: ## Tail OTel Collector logs only
-	docker compose logs -f otel-collector
+	$(COMPOSE) logs -f otel-collector
 
 # ─── Development ─────────────────────────────────────────────────────
 
 dev: ## Start infrastructure + run services locally
-	docker compose up -d postgres redis otel-collector
+	$(COMPOSE) up -d postgres redis otel-collector
 	@echo "Infrastructure started. Run services locally with:"
 	@echo "  pnpm --filter devtools-core dev"
 
 # ─── Demo ────────────────────────────────────────────────────────────
 
 demo: ## One command: fresh stack + seeded data, ready to present
-	docker compose up -d --build
+	$(COMPOSE) up -d --build
 	@echo "Waiting for services to be healthy..."
-	sleep 10
+	node -e "setTimeout(()=>{}, 10000)"
 	$(MAKE) seed
 	@echo ""
 	@echo "✅ BackendBhai is ready!"
@@ -74,5 +76,5 @@ test-contract: ## Run API contract validation tests
 # ─── Cleanup ─────────────────────────────────────────────────────────
 
 clean: ## Stop everything and remove volumes + build cache
-	docker compose down -v --remove-orphans
+	$(COMPOSE) down -v --remove-orphans
 	docker system prune -f

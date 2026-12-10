@@ -35,6 +35,20 @@ The inspector shows pending, completed, and aborted HTTP requests, including err
 
 ## Configuration
 
+### CLI Flags
+
+Pass options before your target command (e.g., `npx backendbhai --port 4500 --open npm run dev`):
+
+| Flag | Purpose |
+| --- | --- |
+| `-p, --port <port>` | Loopback port for the local inspector (`0`–`65535`) |
+| `-s, --service <name>` | Override the service label in request details |
+| `--open` | Automatically open the inspector URL in your browser |
+| `-v, --version` | Print the `@backendbhai/instrument` version |
+| `-h, --help` | Print CLI usage help |
+
+### Environment Variables
+
 | Variable | Purpose | Default |
 | --- | --- | --- |
 | `BACKENDBHAI_PORT` | Loopback port for the inspector | An available port |

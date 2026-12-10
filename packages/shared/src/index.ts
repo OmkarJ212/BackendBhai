@@ -18,15 +18,26 @@ export type {
   ServiceDependency,
   // Requests
   RequestSummary,
+  LegacyRequestSummary,
   RequestSnapshot,
   // Replay
   ReplaySession,
+  ReplayResult,
   // Comparison
   ComparisonResult,
-  // Topology
+  // Topology & Trace Path
   TopologyNode,
   TopologyEdge,
+  TopologySnapshot,
+  LegacyTopologyNode,
+  LegacyTopologyEdge,
   TopologyResult,
+  TracePathStep,
+  TracePath,
+  // Discovery & Config
+  DiscoveredEndpoint,
+  ProbeResult,
+  PlatformConfig,
   // API Responses
   PaginatedResponse,
   TraceDetailResponse,

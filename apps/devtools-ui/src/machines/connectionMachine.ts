@@ -78,6 +78,7 @@ export function connectionReducer(
         status: 'reconnecting',
         reconnectAttempts: event.attempt,
         nextRetryMs: event.delayMs,
+        error: undefined,
       };
 
     case 'PING_SENT':
@@ -136,9 +137,16 @@ export function useConnectionMachine({
   const connectionRef = useRef<WebSocket | EventSource | null>(null);
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const refreshDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pingSentTimeRef = useRef<number>(0);
   const isMountedRef = useRef(true);
   const attemptsRef = useRef(0);
+  const onOpenRef = useRef(onOpen);
+  const onNewRequestRef = useRef(onNewRequest);
+  const onRefreshRef = useRef(onRefresh);
+  onOpenRef.current = onOpen;
+  onNewRequestRef.current = onNewRequest;
+  onRefreshRef.current = onRefresh;
 
   const clearTimers = useCallback(() => {
     if (reconnectTimeoutRef.current) {
@@ -148,6 +156,10 @@ export function useConnectionMachine({
     if (pingIntervalRef.current) {
       clearInterval(pingIntervalRef.current);
       pingIntervalRef.current = null;
+    }
+    if (refreshDebounceRef.current) {
+      clearTimeout(refreshDebounceRef.current);
+      refreshDebounceRef.current = null;
     }
   }, []);
 
@@ -172,7 +184,7 @@ export function useConnectionMachine({
         if (connectionRef.current !== connection) return;
         attemptsRef.current = 0;
         dispatch({ type: 'CONNECTED', timestamp: Date.now() });
-        onOpen?.();
+        onOpenRef.current?.();
       };
 
       connection.onmessage = event => {
@@ -188,8 +200,13 @@ export function useConnectionMachine({
         try {
           const payload = JSON.parse(event.data);
           if (payload.type === 'new_request' && payload.data) {
-            onNewRequest?.(payload.data as RequestSummary);
-            onRefresh?.();
+            onNewRequestRef.current?.(payload.data as RequestSummary);
+            if (!refreshDebounceRef.current) {
+              refreshDebounceRef.current = setTimeout(() => {
+                refreshDebounceRef.current = null;
+                if (isMountedRef.current) onRefreshRef.current?.();
+              }, 600);
+            }
           }
         } catch {
           // ignore unparsable messages
@@ -243,7 +260,7 @@ export function useConnectionMachine({
     } catch (err: any) {
       dispatch({ type: 'ERROR', error: err?.message || 'Failed to connect to telemetry' });
     }
-  }, [url, transport, autoReconnect, pingIntervalMs, onOpen, onNewRequest, onRefresh, closeConnection]);
+  }, [url, transport, autoReconnect, pingIntervalMs, closeConnection]);
 
   const disconnect = useCallback(() => {
     closeConnection();

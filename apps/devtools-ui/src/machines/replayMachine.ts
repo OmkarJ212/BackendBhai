@@ -1,5 +1,5 @@
-import { useReducer, useCallback } from 'react';
-import { replayTrace, ReplayResult, RequestSummary } from '../api/client';
+import { useReducer, useCallback, useRef } from 'react';
+import { replayTrace, ReplayOverrides, ReplayResult, RequestSummary } from '../api/client';
 
 export type ReplayStatus =
   | 'idle'
@@ -23,6 +23,7 @@ export interface ReplayComparison {
 
 export interface ReplayState {
   status: ReplayStatus;
+  runId: number;
   activeTraceId: string | null;
   target: { method: string; path: string } | null;
   startedAt: number | null;
@@ -38,14 +39,15 @@ export interface ReplayState {
 export type ReplayEvent =
   | { type: 'SELECT_TARGET'; trace: RequestSummary }
   | { type: 'DESELECT_TARGET' }
-  | { type: 'START_REPLAY'; traceId: string }
-  | { type: 'STEP'; status: 'executing' | 'comparing'; message: string }
-  | { type: 'REPLAY_RESULT'; result: ReplayResult; comparison: ReplayComparison; log: string }
-  | { type: 'REPLAY_FAILURE'; error: string; detail?: string; log: string }
+  | { type: 'START_REPLAY'; traceId: string; runId?: number }
+  | { type: 'STEP'; runId?: number; status: 'executing' | 'comparing'; message: string }
+  | { type: 'REPLAY_RESULT'; runId?: number; result: ReplayResult; comparison: ReplayComparison; log: string }
+  | { type: 'REPLAY_FAILURE'; runId?: number; error: string; detail?: string; log: string }
   | { type: 'CLEAR_CONSOLE' };
 
 export const initialReplayState: ReplayState = {
   status: 'idle',
+  runId: 0,
   activeTraceId: null,
   target: null,
   startedAt: null,
@@ -67,26 +69,43 @@ function isReplayRunning(status: ReplayStatus): boolean {
 
 export function replayReducer(state: ReplayState, event: ReplayEvent): ReplayState {
   switch (event.type) {
-    case 'SELECT_TARGET':
+    case 'SELECT_TARGET': {
       return {
         ...state,
-        status: isReplayRunning(state.status) ? state.status : 'ready',
+        status: 'ready',
+        runId: state.runId + 1,
         activeTraceId: event.trace.traceId,
         target: { method: event.trace.method, path: event.trace.path },
+        currentStepMessage: null,
+        result: null,
+        comparison: null,
+        log: null,
+        error: null,
+        detail: undefined,
       };
+    }
 
-    case 'DESELECT_TARGET':
+    case 'DESELECT_TARGET': {
       return {
         ...state,
-        status: isReplayRunning(state.status) ? state.status : 'idle',
+        status: 'idle',
+        runId: state.runId + 1,
         activeTraceId: null,
         target: null,
+        currentStepMessage: null,
+        result: null,
+        comparison: null,
+        log: null,
+        error: null,
+        detail: undefined,
       };
+    }
 
     case 'START_REPLAY':
       return {
         ...state,
         status: 'validating',
+        runId: event.runId ?? state.runId + 1,
         activeTraceId: event.traceId,
         startedAt: Date.now(),
         completedAt: null,
@@ -99,6 +118,7 @@ export function replayReducer(state: ReplayState, event: ReplayEvent): ReplaySta
       };
 
     case 'STEP':
+      if ((event.runId !== undefined && event.runId !== state.runId) || !isReplayRunning(state.status)) return state;
       return {
         ...state,
         status: event.status,
@@ -106,6 +126,12 @@ export function replayReducer(state: ReplayState, event: ReplayEvent): ReplaySta
       };
 
     case 'REPLAY_RESULT':
+      if (
+        (event.runId !== undefined && event.runId !== state.runId) ||
+        (state.activeTraceId && state.activeTraceId !== event.result.originalTraceId)
+      ) {
+        return state;
+      }
       return {
         ...state,
         status: event.result.status,
@@ -118,6 +144,7 @@ export function replayReducer(state: ReplayState, event: ReplayEvent): ReplaySta
       };
 
     case 'REPLAY_FAILURE':
+      if ((event.runId !== undefined && event.runId !== state.runId) || !isReplayRunning(state.status)) return state;
       return {
         ...state,
         status: 'failed',
@@ -207,8 +234,10 @@ export function generateReplayLog(
 
 export function useReplayMachine() {
   const [state, dispatch] = useReducer(replayReducer, initialReplayState);
+  const runIdRef = useRef(0);
 
   const selectTarget = useCallback((trace: RequestSummary | null) => {
+    runIdRef.current += 1;
     if (trace) {
       dispatch({ type: 'SELECT_TARGET', trace });
     } else {
@@ -216,18 +245,19 @@ export function useReplayMachine() {
     }
   }, []);
 
-  const runReplay = useCallback(async (trace: RequestSummary) => {
-    dispatch({ type: 'START_REPLAY', traceId: trace.traceId });
+  const runReplay = useCallback(async (trace: RequestSummary, overrides?: ReplayOverrides) => {
+    const runId = ++runIdRef.current;
+    dispatch({ type: 'START_REPLAY', traceId: trace.traceId, runId });
 
     try {
-      dispatch({ type: 'STEP', status: 'executing', message: 'Dispatching request to upstream service...' });
-      const result = await replayTrace(trace.traceId);
+      dispatch({ type: 'STEP', runId, status: 'executing', message: 'Dispatching request to upstream service...' });
+      const result = await replayTrace(trace.traceId, overrides);
 
-      dispatch({ type: 'STEP', status: 'comparing', message: 'Comparing runtime execution telemetry...' });
+      dispatch({ type: 'STEP', runId, status: 'comparing', message: 'Comparing runtime execution telemetry...' });
       const comparison = computeComparison(result);
       const log = generateReplayLog(result, comparison);
 
-      dispatch({ type: 'REPLAY_RESULT', result, comparison, log });
+      dispatch({ type: 'REPLAY_RESULT', runId, result, comparison, log });
       return result;
     } catch (err: any) {
       const errorMsg = err?.message || 'Replay execution failed';
@@ -236,7 +266,7 @@ export function useReplayMachine() {
         `[${new Date().toLocaleTimeString()}] REPLAY FAILED\n  ${errorMsg}` +
         (detail ? `\n  ${detail}` : '');
 
-      dispatch({ type: 'REPLAY_FAILURE', error: errorMsg, detail, log: failedLog });
+      dispatch({ type: 'REPLAY_FAILURE', runId, error: errorMsg, detail, log: failedLog });
       throw err;
     }
   }, []);

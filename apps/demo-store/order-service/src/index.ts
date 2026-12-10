@@ -22,6 +22,14 @@ const DATABASE_URL = process.env.DATABASE_URL || 'postgresql://app:secret@localh
 app.use(express.json());
 app.use(bodyCaptureMiddleware);
 
+app.use((req, res, next) => {
+  res.header('Access-Control-Allow-Origin', '*');
+  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization, traceparent');
+  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  if (req.method === 'OPTIONS') return res.sendStatus(200);
+  next();
+});
+
 // In-memory fallback stores in case Postgres/Redis are in isolated mode
 const inMemoryOrders: any[] = [];
 const inMemoryProducts = [
@@ -82,6 +90,9 @@ function forwardPayment(orderId: string, amount: number, headers: Record<string,
       });
     });
 
+    req.setTimeout(15000, () => {
+      req.destroy(new Error('Payment service timeout after 15000ms'));
+    });
     req.on('error', reject);
     req.write(payload);
     req.end();
@@ -166,8 +177,12 @@ app.post('/orders', async (req: Request, res: Response) => {
       return sum + (Number(item.price) || 29.99) * (Number(item.qty) || 1);
     }, 0);
 
-    // Record order in database
+    // Record order in database (ensure user exists to satisfy orders_user_id_fkey)
     try {
+      await db.query(
+        'INSERT INTO users (id, email, name) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING',
+        [userId, `${userId}@demo.local`, userId]
+      );
       await db.query(
         'INSERT INTO orders (id, user_id, items, status, total) VALUES ($1, $2, $3, $4, $5)',
         [orderId, userId, JSON.stringify(mutatedItems), 'pending', total]
@@ -176,6 +191,9 @@ app.post('/orders', async (req: Request, res: Response) => {
       console.warn('[OrderService] Failed to insert order into DB:', dbErr.message);
     }
 
+    if (inMemoryOrders.length >= 500) {
+      inMemoryOrders.shift();
+    }
     inMemoryOrders.push({
       id: orderId,
       userId,

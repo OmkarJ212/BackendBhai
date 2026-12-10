@@ -29,12 +29,21 @@ export const isLocalInspector = typeof document !== 'undefined' &&
   document.querySelector('meta[name="backendbhai-mode"]')?.getAttribute('content') === 'local';
 
 export function websocketUrl(path = '/ws'): string {
-  const base = API_BASE || (typeof window !== 'undefined' ? window.location.origin : '');
-  const url = new URL(base);
-  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  url.pathname = path;
-  url.search = '';
-  return url.toString();
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+  const base = API_BASE || origin;
+  try {
+    const url = new URL(base, origin);
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    url.pathname = path;
+    url.search = '';
+    return url.toString();
+  } catch {
+    const fallback = new URL(origin);
+    fallback.protocol = fallback.protocol === 'https:' ? 'wss:' : 'ws:';
+    fallback.pathname = path;
+    fallback.search = '';
+    return fallback.toString();
+  }
 }
 
 /** Shape of GET /api/v1/config. */

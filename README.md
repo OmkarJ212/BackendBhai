@@ -1,6 +1,8 @@
 # BackendBhai
 
 > **Inspect backend requests in your browser.**
+>
+> **Using an AI coding agent?** Point your agent to [AGENT_SETUP.md](AGENT_SETUP.md) and ask it to set up BackendBhai in your repository.
 
 BackendBhai pairs a local Node.js request inspector with a standalone OpenTelemetry
 platform. Both use the System Topology Graph dashboard. The local inspector shows
@@ -15,15 +17,23 @@ to its `package.json`. Install the prebuilt package from the public GitHub relea
 
 ```sh
 npm install --save-dev "https://github.com/sameer-codes-ai/BackendBhai/releases/download/maybeWorking/backendbhai-instrument-0.1.1.tgz"
+npx backendbhai --open
 ```
 
-Prefix your usual start command with `npx backendbhai`.
+`npx backendbhai --open` auto-detects your `package.json` dev/start script and framework/DB dependencies (or run `npx backendbhai init` once to save a `"dev:inspect"` script). You can also wrap any explicit start command:
 
 | Your usual command | With BackendBhai |
 | --- | --- |
 | `npm run dev` | `npx backendbhai npm run dev` |
 | `npm start` | `npx backendbhai npm start` |
 | `node server.js` | `npx backendbhai node server.js` |
+
+**Requirements for 1-command auto-detect to work cleanly:**
+- **Node.js >= 20** and `@backendbhai/instrument` installed (or built locally with `npm pack` in `packages/instrumentation`).
+- **Runnable script or JS entry**: `package.json` needs a standard script (`dev`, `start:dev`, `develop`, `serve`, `start`) or a built `.js`/`.mjs`/`.cjs` entry file (`main`, `server.js`, `index.js`, `app.js`). TypeScript-only projects without a `dev`/`start` script should pass the command explicitly (e.g., `npx backendbhai tsx src/index.ts`).
+- **ESM (`"type": "module"`)**: Default HTTP/fetch inspection works for both CommonJS and ESM. `--deep` mode instruments CommonJS packages (including `express`/`pg` imported from ESM); for pure ESM `node:http` servers without CJS frameworks, use `--lite` (default when no DB/framework deps are present).
+- **No conflicting `.env` overrides**: `backendbhai` ignores stale shell `OTEL_EXPORTER_OTLP_ENDPOINT` values unless `BACKENDBHAI_EMBEDDED=false` or `--connect` is set, so avoid `dotenv.config({ override: true })` overwriting `OTEL_EXPORTER_OTLP_*`.
+- **Non-Node apps (Python / Go / Java)**: `npx backendbhai <cmd>` automatically injects `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_PROTOCOL=http/json`, provided the OpenTelemetry agent/SDK is already installed in that project (e.g., `opentelemetry-instrument` for Python or `opentelemetry-javaagent.jar` for Java).
 
 1. Open the **Inspector** URL printed in your terminal, such as `http://127.0.0.1:54321`.
 2. Send a request to your app on **its usual port** through its frontend, browser, or API client.

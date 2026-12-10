@@ -58,10 +58,14 @@ function checkGatewayOnline() {
       path: parsed.pathname,
       timeout: 1500
     }, (res) => {
+      res.resume();
       resolve(res.statusCode === 200);
     });
     req.on('error', () => resolve(false));
-    req.on('timeout', () => resolve(false));
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(false);
+    });
   });
 }
 
@@ -74,7 +78,7 @@ async function seedDirectDb() {
   console.log('\n[Seed] API Gateway is not responding.');
   if (!process.argv.includes('--skip-telemetry')) {
     console.log('[Seed] Refusing to seed directly into the database (would create rows with NO telemetry).');
-    console.log('[Seed] Start the stack first:  docker compose up -d  then re-run this script.');
+    console.log('[Seed] Start the stack first:  docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d  then re-run this script.');
     console.log('[Seed] If you really want raw synthetic DB rows with no traces, pass --skip-telemetry.');
     process.exitCode = 1;
     return;
@@ -205,7 +209,9 @@ async function seedViaHttp() {
   let authTimeoutCount = 0;
   let slowPaymentCount = 0;
   let failure503Count = 0;
+  let networkErrorCount = 0;
 
+  const jobs = [];
   for (let i = 1; i <= totalRequests; i++) {
     const isHeavy = (i % 7 === 0);
     const isInvalidAuth = (i % 9 === 0);
@@ -213,40 +219,48 @@ async function seedViaHttp() {
     const is503 = (i % 15 === 0);
 
     let items = [{ id: 'item-1', name: 'Mechanical Keyboard', qty: 1, price: 89.99 }];
-    let headers = {
+    const headers = {
       'authorization': 'Bearer token-user-42'
     };
+    let label = 'Normal Order';
 
     if (isInvalidAuth) {
       headers['authorization'] = 'Bearer invalid';
       authTimeoutCount++;
-      process.stdout.write(`[${i}/${totalRequests}] Sending Auth Timeout request... `);
+      label = 'Auth Timeout request';
     } else if (isHeavy) {
       items = [];
       for (let k = 1; k <= 12; k++) {
         items.push({ id: `item-${k}`, name: `Bulk Item #${k}`, qty: 1, price: 20.00 });
       }
       slowDbCount++;
-      process.stdout.write(`[${i}/${totalRequests}] Sending Heavy Order (>10 items, 3s DB delay)... `);
+      label = 'Heavy Order (>10 items, 3s DB delay)';
     } else if (is503) {
       headers['x-simulate-503'] = 'true';
       failure503Count++;
-      process.stdout.write(`[${i}/${totalRequests}] Sending Payment 503 failure request... `);
+      label = 'Payment 503 failure request';
     } else if (isSlowPayment) {
       headers['x-simulate-slow'] = 'true';
       slowPaymentCount++;
-      process.stdout.write(`[${i}/${totalRequests}] Sending Slow Payment (5s delay) request... `);
+      label = 'Slow Payment (5s delay) request';
     } else {
       successCount++;
-      process.stdout.write(`[${i}/${totalRequests}] Sending Normal Order... `);
     }
-
-    const res = await postOrder({ userId: 'user-42', items }, headers);
-    console.log(`HTTP ${res.statusCode} (${res.durationMs}ms)`);
-
-    // Pace requests slightly
-    await new Promise(r => setTimeout(r, 100));
+    jobs.push({ index: i, label, payload: { userId: 'user-42', items }, headers });
   }
+
+  let cursor = 0;
+  const concurrency = Math.min(6, jobs.length);
+  await Promise.all(
+    Array.from({ length: concurrency }, async () => {
+      while (cursor < jobs.length) {
+        const job = jobs[cursor++];
+        const res = await postOrder(job.payload, job.headers);
+        if (res.statusCode === 0) networkErrorCount++;
+        console.log(`[${job.index}/${totalRequests}] ${job.label} -> HTTP ${res.statusCode} (${res.durationMs}ms)${res.error ? ' [' + res.error + ']' : ''}`);
+      }
+    })
+  );
 
   console.log('\n====================================================');
   console.log(' Seed Summary:                                      ');
@@ -256,7 +270,15 @@ async function seedViaHttp() {
   console.log(` - Auth Timeouts:          ${authTimeoutCount} (invalid token)`);
   console.log(` - Slow Payments:          ${slowPaymentCount} (5s delay)`);
   console.log(` - 503 Payment Errors:     ${failure503Count}       `);
+  if (networkErrorCount > 0) {
+    console.log(` - Network Errors:         ${networkErrorCount}     `);
+  }
   console.log('====================================================\n');
+
+  if (networkErrorCount === totalRequests) {
+    console.error('[Seed] All requests failed to connect to API Gateway.');
+    process.exitCode = 1;
+  }
 }
 
 (async () => {

@@ -1,6 +1,8 @@
 import { FastifyInstance } from 'fastify';
 import { getRepository } from '../db/repositories/query-repository.js';
 import { sendRepositoryError } from './errors.js';
+import { MAX_RESPONSE_BYTES, validateOutboundUrl } from '../services/discovery.js';
+import { randomUUID } from 'node:crypto';
 import http from 'http';
 import https from 'https';
 
@@ -19,7 +21,23 @@ interface ReplaySession {
   timestamp: string;
 }
 
+const MAX_REPLAY_SESSIONS = 100;
+const MAX_STORED_BODY_BYTES = 256 * 1024;
 const replaySessions = new Map<string, ReplaySession>();
+
+function saveReplaySession(id: string, session: ReplaySession) {
+  if (replaySessions.has(id)) {
+    replaySessions.delete(id);
+  } else if (replaySessions.size >= MAX_REPLAY_SESSIONS) {
+    const oldestKey = replaySessions.keys().next().value;
+    if (oldestKey !== undefined) replaySessions.delete(oldestKey);
+  }
+  const storedBody =
+    session.responseBody && session.responseBody.length > MAX_STORED_BODY_BYTES
+      ? session.responseBody.slice(0, MAX_STORED_BODY_BYTES) + '\n... [truncated for memory]'
+      : session.responseBody;
+  replaySessions.set(id, storedBody === session.responseBody ? session : { ...session, responseBody: storedBody });
+}
 
 // Headers that describe the original hop and must not be replayed verbatim.
 const STRIPPED_HEADERS = new Set([
@@ -33,7 +51,13 @@ function performRequest(
   body: string | null
 ): Promise<{ statusCode: number; headers: Record<string, string>; body: string; durationMs: number }> {
   return new Promise((resolve, reject) => {
-    const parsed = new URL(targetUrl);
+    let parsed: URL;
+    try {
+      parsed = validateOutboundUrl(targetUrl);
+    } catch (err) {
+      reject(err);
+      return;
+    }
     const transport = parsed.protocol === 'https:' ? https : http;
     const started = Date.now();
 
@@ -47,13 +71,23 @@ function performRequest(
         headers
       },
       (res) => {
-        let data = '';
-        res.on('data', (chunk) => (data += chunk));
+        const chunks: Buffer[] = [];
+        let totalBytes = 0;
+        res.on('data', (chunk: Buffer | string) => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          totalBytes += buf.length;
+          if (totalBytes > MAX_RESPONSE_BYTES) {
+            req.destroy(new Error(`Replay response exceeded ${MAX_RESPONSE_BYTES} byte limit`));
+            return;
+          }
+          chunks.push(buf);
+        });
+        res.on('error', reject);
         res.on('end', () =>
           resolve({
             statusCode: res.statusCode || 0,
             headers: res.headers as Record<string, string>,
-            body: data,
+            body: Buffer.concat(chunks).toString('utf8'),
             durationMs: Date.now() - started
           })
         );
@@ -80,7 +114,7 @@ export default async function (fastify: FastifyInstance) {
   fastify.post('/api/v1/replay', async (request: any, reply) => {
     const { traceId, overrides } = (request.body || {}) as {
       traceId?: string;
-      overrides?: { headers?: Record<string, string>; body?: any };
+      overrides?: { headers?: Record<string, string>; body?: any; path?: string };
     };
     if (!traceId) return reply.status(400).send({ error: 'traceId is required' });
 
@@ -95,19 +129,28 @@ export default async function (fastify: FastifyInstance) {
         });
       }
 
-      const original = await repo.getTraceById(traceId);
-
-      const headers: Record<string, string> = {};
+      const headersByLower = new Map<string, { key: string; value: string }>();
       for (const [k, v] of Object.entries(target.headers || {})) {
-        if (!STRIPPED_HEADERS.has(k.toLowerCase())) headers[k] = String(v);
+        const lower = k.toLowerCase();
+        const strVal = String(v);
+        if (STRIPPED_HEADERS.has(lower) || strVal === '**REDACTED**') continue;
+        headersByLower.set(lower, { key: k, value: strVal });
       }
-      Object.assign(headers, overrides?.headers || {});
+      for (const [k, v] of Object.entries(overrides?.headers || {})) {
+        const lower = k.toLowerCase();
+        if (STRIPPED_HEADERS.has(lower)) continue;
+        headersByLower.set(lower, { key: k, value: String(v) });
+      }
+      const headers: Record<string, string> = {};
+      for (const { key, value } of headersByLower.values()) {
+        headers[key] = value;
+      }
 
       let body: string | null = target.body;
       if (overrides?.body !== undefined) {
         body = typeof overrides.body === 'string' ? overrides.body : JSON.stringify(overrides.body);
       }
-      if (body && !Object.keys(headers).some((h) => h.toLowerCase() === 'content-type')) {
+      if (body && !headersByLower.has('content-type')) {
         headers['content-type'] = 'application/json';
       }
       // Lets the replayed request be told apart from organic traffic downstream.
@@ -118,12 +161,18 @@ export default async function (fastify: FastifyInstance) {
       // inside a container). PRODUCT_BASE_URL lets the operator state the reachable
       // address; without it we trust what was recorded.
       const effectiveOrigin = process.env.PRODUCT_BASE_URL || target.origin;
-      const url = `${effectiveOrigin}${target.path}`;
-      const replayId = `sess-${Date.now().toString(36)}`;
+      const effectivePath = overrides?.path || target.path;
+      let url: string;
+      try {
+        url = validateOutboundUrl(new URL(effectivePath, effectiveOrigin).toString()).toString();
+      } catch (err: any) {
+        return reply.status(400).send({ error: err?.message || 'Invalid replay target URL' });
+      }
+      const replayId = randomUUID();
       const originalSnapshot = {
-        statusCode: (original as any)?.statusCode ?? null,
-        durationMs: (original as any)?.durationMs ?? null,
-        body: (original as any)?.responseBody ?? null
+        statusCode: target.statusCode ?? null,
+        durationMs: target.durationMs ?? null,
+        body: target.responseBody ?? null
       };
 
       let session: ReplaySession;
@@ -159,7 +208,7 @@ export default async function (fastify: FastifyInstance) {
         };
       }
 
-      replaySessions.set(replayId, session);
+      saveReplaySession(replayId, session);
       return reply.send(session);
     } catch (err) {
       return sendRepositoryError(fastify, reply, err, 'Failed to replay trace');
@@ -169,6 +218,8 @@ export default async function (fastify: FastifyInstance) {
   fastify.get('/api/v1/replay/:id', async (request: any, reply) => {
     const session = replaySessions.get(request.params.id);
     if (!session) return reply.status(404).send({ error: 'Replay session not found' });
+    replaySessions.delete(request.params.id);
+    replaySessions.set(request.params.id, session);
     return reply.send(session);
   });
 

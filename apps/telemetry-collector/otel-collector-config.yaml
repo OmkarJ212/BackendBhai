@@ -8,17 +8,6 @@ receivers:
 
 processors:
   batch: {}
-  attributes:
-    actions:
-      - key: http.request.header.authorization
-        action: hash
-      - key: http.request.header.cookie
-        action: hash
-      - key: http.request.header.x-api-key
-        action: hash
-      - key: http.request.header.x-auth-token
-        action: hash
-
   transform:
     error_mode: ignore
     trace_statements:
@@ -31,19 +20,19 @@ processors:
 
 exporters:
   otlphttp:
-    endpoint: "http://devtools-server:4001/api/v1/otlp"
+    endpoint: "http://devtools-core:4001"
     tls:
       insecure: true
-  logging:
+  debug:
     verbosity: detailed
 
 service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [attributes, transform, batch]
-      exporters: [otlphttp, logging]
+      processors: [transform, batch]
+      exporters: [otlphttp, debug]
     logs:
       receivers: [otlp]
       processors: [batch]
-      exporters: [otlphttp, logging]
+      exporters: [debug]

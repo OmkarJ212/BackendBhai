@@ -1,5 +1,6 @@
 import express, { Request, Response } from 'express';
 import http from 'http';
+import { trace } from '@opentelemetry/api';
 import {
   getSimulationState,
   setSimulationState,
@@ -21,7 +22,7 @@ app.use(express.json());
 // Enable CORS for demo frontend & amazon store
 app.use((req, res, next) => {
   res.header('Access-Control-Allow-Origin', '*');
-  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization, X-Replay-Mode, X-Simulate-Slow, X-Simulate-503, traceparent');
+  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization, X-Replay-Mode, X-Simulate-Slow, X-Simulate-503, X-Simulate-Mode, X-Simulate-Cache-Miss, X-Simulate-Catalog-503, X-Simulate-Reviews-503, X-Simulate-Browse-Slow, traceparent');
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   if (req.method === 'OPTIONS') {
     return res.sendStatus(200);
@@ -106,6 +107,9 @@ function forwardRequest(urlStr: string, method: string, headers: Record<string, 
       });
     });
 
+    req.setTimeout(15000, () => {
+      req.destroy(new Error('Upstream request timeout after 15000ms'));
+    });
     req.on('error', reject);
     if (body) {
       req.write(JSON.stringify(body));
@@ -146,12 +150,12 @@ app.post('/api/simulation/reset', (_req: Request, res: Response) => {
 
 // GET /api/products
 app.get('/api/products', async (req: Request, res: Response) => {
-  const startTime = Date.now();
   try {
-    const result = await forwardRequest(`${ORDER_SERVICE_URL}/products`, 'GET', getForwardHeaders(req));
+    const baseUrl = CATALOG_SERVICE_URL || ORDER_SERVICE_URL;
+    const result = await forwardRequest(`${baseUrl}/products`, 'GET', getForwardHeaders(req));
     res.status(result.statusCode).json(result.data);
   } catch (err: any) {
-    res.status(502).json({ error: 'Failed to fetch products from order service', message: err.message });
+    res.status(502).json({ error: 'Failed to fetch products from catalog service', message: err.message });
   }
 });
 
@@ -180,6 +184,10 @@ app.get('/api/orders/:id', async (req: Request, res: Response) => {
 // POST /api/orders (checkout; simulation arrives via forwarded headers)
 app.post('/api/orders', async (req: Request, res: Response) => {
   const startTime = Date.now();
+  const traceId = trace.getActiveSpan()?.spanContext().traceId;
+  if (traceId) {
+    res.setHeader('x-trace-id', traceId);
+  }
   console.log(`[APIGateway] Processing POST /api/orders (simulation: ${getSimulationState().mode})`);
 
   try {
@@ -204,6 +212,7 @@ app.post('/api/orders', async (req: Request, res: Response) => {
       return res.status(authResult.statusCode).json({
         error: 'Authentication failed',
         details: authResult.data,
+        ...(traceId ? { trace_id: traceId } : {}),
         simulationMode: getSimulationState().mode,
         durationMs: duration
       });
@@ -216,6 +225,7 @@ app.post('/api/orders', async (req: Request, res: Response) => {
 
     return res.status(orderResult.statusCode).json({
       ...orderResult.data,
+      ...(traceId ? { trace_id: traceId } : {}),
       simulationMode: getSimulationState().mode,
       gatewayDurationMs: duration
     });
@@ -227,6 +237,7 @@ app.post('/api/orders', async (req: Request, res: Response) => {
     return res.status(500).json({
       error: 'Gateway routing failure',
       message: err.message,
+      ...(traceId ? { trace_id: traceId } : {}),
       simulationMode: getSimulationState().mode,
       durationMs: duration
     });

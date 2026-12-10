@@ -1,3 +1,5 @@
+import { trace, SpanStatusCode } from '@opentelemetry/api';
+
 export interface OrderItem {
   id: string;
   name?: string;
@@ -43,7 +45,15 @@ export async function maybeInjectCacheMiss<T>(
   requestCounter++;
   if (simulationHeaders['x-simulate-cache-miss'] === 'true' || requestCounter % 30 === 0) {
     console.warn(`[FailureInjection:OrderService] Request #${requestCounter}: Forcing Redis cache miss / error fallback.`);
-    return null;
+    const tracer = trace.getTracer('order-service');
+    return tracer.startActiveSpan('redis.get', (span) => {
+      span.setAttribute('db.system', 'redis');
+      span.setAttribute('db.operation', 'GET');
+      span.setAttribute('db.redis.key', `cart:${sessionId}`);
+      span.setStatus({ code: SpanStatusCode.ERROR, message: 'Redis cache miss / fallback' });
+      span.end();
+      return null;
+    });
   }
   return fetchFromCache();
 }

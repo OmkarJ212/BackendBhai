@@ -32,6 +32,19 @@ function detectServiceName(): string {
   return 'unknown-service';
 }
 
+function parsePort(envName: string, defaultPort: number): number {
+  const raw = process.env[envName];
+  if (raw === undefined || raw === '') {
+    return defaultPort;
+  }
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65535) {
+    console.warn(`[BackendBhai] Invalid ${envName}="${raw}" (expected integer 0..65535). Falling back to ${defaultPort}.`);
+    return defaultPort;
+  }
+  return parsed;
+}
+
 export function resolveConfig(): BackendBhaiConfig {
   const remoteEndpoint = process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT || process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
   const embedded = process.env.BACKENDBHAI_EMBEDDED === 'true' ||
@@ -39,8 +52,8 @@ export function resolveConfig(): BackendBhaiConfig {
 
   return {
     serviceName: detectServiceName(),
-    port: Number(process.env.BACKENDBHAI_PORT || 0),
-    collectorPort: Number(process.env.BACKENDBHAI_COLLECTOR_PORT || 4318),
+    port: parsePort('BACKENDBHAI_PORT', 0),
+    collectorPort: parsePort('BACKENDBHAI_COLLECTOR_PORT', 4318),
     embedded,
   };
 }

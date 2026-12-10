@@ -3,9 +3,21 @@ import { getRepository } from '../db/repositories/query-repository.js';
 import { sendRepositoryError } from './errors.js';
 
 export default async function (fastify: FastifyInstance) {
-  fastify.get('/api/v1/topology', async (request, reply) => {
+  fastify.get('/api/v1/topology', async (request: any, reply) => {
     try {
-      const topology = await getRepository().getTopology();
+      const rawWindow = request.query?.windowHours;
+      let windowHours: number | 'all' = 24;
+      if (rawWindow === 'all') {
+        windowHours = 'all';
+      } else if (rawWindow !== undefined && rawWindow !== '') {
+        const parsed = Number(rawWindow);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          windowHours = parsed;
+        }
+      }
+      const rawGranularity = String(request.query?.granularity || 'service').toLowerCase();
+      const granularity = rawGranularity === 'endpoint' ? 'endpoint' : 'service';
+      const topology = await getRepository().getTopology(windowHours, granularity);
       return reply.send({ data: topology });
     } catch (err) {
       return sendRepositoryError(fastify, reply, err, 'Failed to fetch topology');

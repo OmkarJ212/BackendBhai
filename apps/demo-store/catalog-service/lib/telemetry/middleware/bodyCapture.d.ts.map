@@ -1,1 +1,1 @@
-{"version":3,"file":"bodyCapture.d.ts","sourceRoot":"","sources":["../../src/middleware/bodyCapture.ts"],"names":[],"mappings":"AAAA,OAAO,KAAK,EAAmC,cAAc,EAAE,MAAM,SAAS,CAAC;AAiC/E;;;GAGG;AACH,eAAO,MAAM,qBAAqB,EAAE,cA2CnC,CAAC"}
+{"version":3,"file":"bodyCapture.d.ts","sourceRoot":"","sources":["../../src/middleware/bodyCapture.ts"],"names":[],"mappings":"AAAA,OAAO,KAAK,EAAmC,cAAc,EAAE,MAAM,SAAS,CAAC;AAyH/E;;;GAGG;AACH,eAAO,MAAM,qBAAqB,EAAE,cA+CnC,CAAC"}

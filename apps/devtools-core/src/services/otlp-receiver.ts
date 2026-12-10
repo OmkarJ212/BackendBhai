@@ -1,6 +1,19 @@
 import { pool, requireDb } from '../db/connection.js';
 import { TraceRepository, type StoredTraceSummary } from '../db/repositories/trace-repository.js';
-import { redactSpanAttributes, redactHeaders, redactBody } from './redactor.js';
+import { redactSpanAttributes, redactHeaders, redactBody, redactUrl } from './redactor.js';
+import {
+  buildDbNameContext,
+  extractDbIdentity,
+  hasMeaningfulPeerAttr,
+  isLowLevelNetSpan,
+  resolveSpanTarget
+} from './path-normalizer.js';
+
+function truncate(val: unknown, maxLen: number): string | null {
+  if (val === null || val === undefined) return null;
+  const str = String(val);
+  return str.length > maxLen ? str.slice(0, maxLen) : str;
+}
 import { wsHandler } from '../ws/handler.js';
 import { recordObservedEndpoints } from './discovery.js';
 
@@ -31,8 +44,22 @@ function nanosToMillis(nano: unknown): number {
   }
 }
 
-// db.system values that represent caches rather than durable stores.
-const CACHE_DB_SYSTEMS = new Set(['redis', 'memcached', 'valkey', 'hazelcast']);
+function extractAttrValue(value: any): any {
+  if (!value || typeof value !== 'object') return undefined;
+  if (value.stringValue !== undefined) return value.stringValue;
+  if (value.intValue !== undefined) return value.intValue;
+  if (value.doubleValue !== undefined) return value.doubleValue;
+  if (value.boolValue !== undefined) return value.boolValue;
+  if (value.arrayValue?.values) return value.arrayValue.values.map(extractAttrValue);
+  if (value.kvlistValue?.values) {
+    const obj: Record<string, any> = {};
+    for (const kv of value.kvlistValue.values) {
+      if (kv?.key) obj[kv.key] = extractAttrValue(kv.value);
+    }
+    return obj;
+  }
+  return undefined;
+}
 
 export class OtlpReceiver {
   async processOtlpTraces(payload: any) {
@@ -44,7 +71,15 @@ export class OtlpReceiver {
     const serviceNames = new Set<string>();
     const rootServices = new Set<string>();
     const observedEndpoints: Array<{ serviceName: string; method: string; path: string }> = [];
-    const dependencies = new Map<string, { source: string, target: string, type: string, targetKind: string }>();
+    const dependencies = new Map<string, { source: string; target: string; type: string; targetKind: string }>();
+    const childServerByClientId = new Map<string, { service_name: string }>();
+    const rawClientSpans: Array<{
+      id: string;
+      trace_id: string;
+      service_name: string;
+      operation_name: string;
+      attributes: Record<string, any>;
+    }> = [];
 
     for (const rs of payload.resourceSpans) {
       const resourceAttrs = rs.resource?.attributes || [];
@@ -57,13 +92,12 @@ export class OtlpReceiver {
           const traceId = toHex(s.traceId);
           const spanId = toHex(s.spanId);
           const parentSpanId = s.parentSpanId ? toHex(s.parentSpanId) : null;
-          if (!parentSpanId) rootServices.add(serviceName);
-          
+
           const startTimeMs = nanosToMillis(s.startTimeUnixNano);
           const endTimeMs = nanosToMillis(s.endTimeUnixNano);
           const attributes: any = {};
           for (const attr of s.attributes || []) {
-            attributes[attr.key] = attr.value?.stringValue ?? attr.value?.intValue ?? attr.value?.boolValue;
+            attributes[attr.key] = extractAttrValue(attr.value);
           }
 
           let spanType = 'internal';
@@ -72,28 +106,43 @@ export class OtlpReceiver {
           else if (s.kind === 4) spanType = 'producer';
           else if (s.kind === 5) spanType = 'consumer';
 
-          const status = s.status?.code === 2 ? 'error' : 'ok';
+          // Only root server spans denote a real entry-point gateway; startup client spans
+          // (e.g. schema init / DNS checks) must not mark internal services as gateways.
+          if (!parentSpanId && spanType === 'server') {
+            rootServices.add(serviceName);
+          }
+          if (spanType === 'server' && parentSpanId && !childServerByClientId.has(parentSpanId)) {
+            childServerByClientId.set(parentSpanId, { service_name: serviceName });
+          }
+
+          const status = s.status?.code === 2 || s.status?.code === 'STATUS_CODE_ERROR' ? 'error' : 'ok';
           // Support both new (http.request.method) and old (http.method) semconv
           const httpStatus = Number(attributes['http.response.status_code'] ?? attributes['http.status_code']);
           const statusCode = Number.isInteger(httpStatus) && httpStatus >= 100 && httpStatus <= 599 ? httpStatus : null;
           const method = attributes['http.request.method'] || attributes['http.method'];
-          const path = attributes['url.path'] || attributes['http.target'] || attributes['http.route'];
+          const rawPath = attributes['url.path'] || attributes['http.target'] || attributes['http.route'];
+          const path = rawPath ? truncate(redactUrl(String(rawPath)), 1024) : null;
 
           // Using the product is enough to teach the platform its API surface.
           // Prefer the templated route so /orders/123 and /orders/456 collapse into one.
           const routeTemplate = attributes['http.route'] || path;
           if (spanType === 'server' && method && routeTemplate) {
-            observedEndpoints.push({ serviceName, method: String(method), path: String(routeTemplate) });
+            observedEndpoints.push({
+              serviceName,
+              method: String(method),
+              path: truncate(redactUrl(String(routeTemplate)), 1024) || '/'
+            });
           }
 
           const redactedAttrs = redactSpanAttributes(attributes);
+          const opName = truncate(s.name, 512) || 'unknown';
 
           allSpans.push({
             id: spanId,
             trace_id: traceId,
             parent_span_id: parentSpanId,
             service_name: serviceName,
-            operation_name: s.name,
+            operation_name: opName,
             span_type: spanType,
             start_time: startTimeMs,
             end_time: endTimeMs,
@@ -104,7 +153,8 @@ export class OtlpReceiver {
             order: 0  // Computed later
           });
 
-          const summaryPriority = !parentSpanId ? 2 : spanType === 'server' ? 1 : 0;
+          const summaryPriority =
+            !parentSpanId && spanType === 'server' ? 3 : spanType === 'server' ? 2 : !parentSpanId ? 1 : 0;
           const trace = tracesMap.get(traceId) ?? {
             id: traceId,
             start_time: startTimeMs,
@@ -113,14 +163,16 @@ export class OtlpReceiver {
             services: new Set<string>(),
             summary_priority: -1
           };
-          trace.start_time = Math.min(trace.start_time, startTimeMs);
+          if (startTimeMs > 0) {
+            trace.start_time = trace.start_time > 0 ? Math.min(trace.start_time, startTimeMs) : startTimeMs;
+          }
           trace.end_time = Math.max(trace.end_time, endTimeMs);
           trace.services.add(serviceName);
           if (status === 'error') trace.status = 'error';
           if (summaryPriority > trace.summary_priority) {
             Object.assign(trace, {
               summary_priority: summaryPriority,
-              name: s.name,
+              name: truncate(s.name, 255) || 'unknown',
               root_service: serviceName,
               method,
               path,
@@ -134,40 +186,21 @@ export class OtlpReceiver {
           }
           tracesMap.set(traceId, trace);
 
-          let peerTarget = attributes['server.address'] || attributes['net.peer.name'];
-
           if (spanType === 'client') {
-            // Fallbacks if network address isn't provided by the specific instrumentation
-            if (!peerTarget) {
-              if (attributes['db.system']) {
-                peerTarget = attributes['db.name'] ? `${attributes['db.system']}:${attributes['db.name']}` : attributes['db.system'];
-              } else if (attributes['messaging.system']) {
-                peerTarget = attributes['messaging.system'];
-              } else {
-                peerTarget = 'external-service';
-              }
-            }
-
-            // Prefer bare service names (net.peer.name = 'auth-service') over host:port
-            // ('auth-service:3001') so targets always match entries in the services table.
-            const dbSystem = attributes['db.system'];
-            const messagingSystem = attributes['messaging.system'];
-            // Kind comes from the semantic attributes the caller emitted, never from the name.
-            const targetKind = dbSystem
-              ? (CACHE_DB_SYSTEMS.has(String(dbSystem).toLowerCase()) ? 'cache' : 'database')
-              : messagingSystem ? 'queue' : 'http';
-            const depType = String(dbSystem || messagingSystem || 'http');
-            const depKey = `${serviceName}->${peerTarget}`;
-            if (!dependencies.has(depKey)) {
-              dependencies.set(depKey, { source: serviceName, target: peerTarget, type: depType, targetKind });
-            }
+            rawClientSpans.push({
+              id: spanId,
+              trace_id: traceId,
+              service_name: serviceName,
+              operation_name: opName,
+              attributes
+            });
           }
 
           for (const event of s.events || []) {
             if (event.name === 'log' || event.name === 'exception') {
                const logAttrs: any = {};
                for (const attr of event.attributes || []) {
-                 logAttrs[attr.key] = attr.value?.stringValue ?? attr.value?.intValue ?? attr.value?.boolValue;
+                 logAttrs[attr.key] = extractAttrValue(attr.value);
                }
                const logTimeMs = nanosToMillis(event.timeUnixNano);
                allLogs.push({
@@ -187,6 +220,28 @@ export class OtlpReceiver {
 
     if (tracesMap.size === 0) return;
     requireDb();
+
+    const inferDbName = buildDbNameContext(allSpans);
+    for (const cs of rawClientSpans) {
+      if (isLowLevelNetSpan(cs.operation_name)) continue;
+      const child = childServerByClientId.get(cs.id);
+      const childServiceName =
+        child && child.service_name !== cs.service_name ? child.service_name : undefined;
+      if (!childServiceName && !hasMeaningfulPeerAttr(cs.attributes)) continue;
+
+      const db = extractDbIdentity(cs.attributes);
+      const inferredDbName = db && !db.dbName ? inferDbName(cs.trace_id, cs.service_name, db.dbSystem) : '';
+      const resolved = resolveSpanTarget(cs.attributes, childServiceName, inferredDbName);
+      const peerTarget = resolved.target;
+      if (peerTarget === cs.service_name) continue;
+
+      const targetKind = resolved.kind === 'external' ? 'http' : resolved.kind;
+      const depType = String(db?.dbSystem || cs.attributes['messaging.system'] || 'http');
+      const depKey = `${cs.service_name}->${peerTarget}`;
+      if (!dependencies.has(depKey)) {
+        dependencies.set(depKey, { source: cs.service_name, target: peerTarget, type: depType, targetKind });
+      }
+    }
 
     // Register ALL services (including dependency targets) BEFORE inserting traces/spans,
     // otherwise service_dependencies FK constraints can fail and drop the whole batch.
@@ -208,10 +263,11 @@ export class OtlpReceiver {
       await client.query('BEGIN');
       // Acquire overlapping locks in a consistent order across concurrent exports.
       await repo.upsertServices([...serviceKinds.keys()].sort().map(name => ({ name, kind: serviceKinds.get(name) })));
-      for (const id of [...tracesMap.keys()].sort()) {
+      const orderedTraces = [...tracesMap.keys()].sort().map(id => {
         const trace = tracesMap.get(id);
-        summaries.push(await repo.insertTrace({ ...trace, services: [...trace.services] }));
-      }
+        return { ...trace, services: [...trace.services] };
+      });
+      summaries.push(...await repo.insertTraces(orderedTraces));
       await repo.insertSpans(allSpans);
       await repo.insertLogEvents(allLogs);
       await repo.upsertDependencies([...dependencies.keys()].sort().map(key => dependencies.get(key)!));
@@ -224,6 +280,9 @@ export class OtlpReceiver {
     }
 
     await recordObservedEndpoints(observedEndpoints);
-    for (const summary of summaries) wsHandler.broadcastNewRequest(summary);
+    for (const summary of summaries) {
+      wsHandler.broadcastNewRequest(summary);
+      wsHandler.broadcastTraceUpdate(summary);
+    }
   }
 }

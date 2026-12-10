@@ -4,13 +4,14 @@
   "scripts": {
     "build": "pnpm -r build",
     "dev": "pnpm -r --parallel dev",
-    "test": "pnpm -r test",
+    "test": "pnpm -r --filter !@backendbhai/contract-tests test",
+    "test:contract": "pnpm --filter @backendbhai/contract-tests test",
     "clean": "pnpm -r clean",
-    "up": "docker compose up -d --build",
-    "down": "docker compose down",
+    "up": "docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build",
+    "down": "docker compose -f docker-compose.yml -f docker-compose.demo.yml down",
     "seed": "node scripts/seed.js",
     "reset-db": "node scripts/reset-db.js",
-    "logs": "docker compose logs -f",
+    "logs": "docker compose -f docker-compose.yml -f docker-compose.demo.yml logs -f",
     "demo": "node scripts/demo.js",
     "start-local": "node scripts/start-local.js"
   },

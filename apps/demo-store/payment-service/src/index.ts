@@ -14,6 +14,14 @@ const MOCK_PAYMENT_URL = process.env.MOCK_PAYMENT_URL || 'http://localhost:4000'
 app.use(express.json());
 app.use(bodyCaptureMiddleware);
 
+app.use((req, res, next) => {
+  res.header('Access-Control-Allow-Origin', '*');
+  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization, traceparent');
+  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  if (req.method === 'OPTIONS') return res.sendStatus(200);
+  next();
+});
+
 function callMockPayment(amount: number, headers: Record<string, string>): Promise<{ statusCode: number; data: any }> {
   return new Promise((resolve, reject) => {
     const parsed = new URL(`${MOCK_PAYMENT_URL}/charges`);
@@ -44,6 +52,9 @@ function callMockPayment(amount: number, headers: Record<string, string>): Promi
       });
     });
 
+    req.setTimeout(15000, () => {
+      req.destroy(new Error('Mock payment provider timeout after 15000ms'));
+    });
     req.on('error', reject);
     req.write(payload);
     req.end();

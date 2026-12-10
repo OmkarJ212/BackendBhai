@@ -1,12 +1,18 @@
-const { spawn } = require('child_process');
+const { spawn, execSync } = require('child_process');
 const http = require('http');
 
 console.log('=== BackendBhai Full Stack & Amazon Store E2E Test ===\n');
 
-function startService(name, dir, port) {
-  const proc = spawn('node', ['dist/index.js'], {
+const LOCAL_DEMO_ENV = {
+  DATABASE_URL: process.env.DATABASE_URL || 'postgresql://app:secret@localhost:5433/app',
+  REDIS_URL: process.env.REDIS_URL || 'redis://localhost:6379',
+  OTEL_EXPORTER_OTLP_ENDPOINT: process.env.OTEL_EXPORTER_OTLP_ENDPOINT || 'http://localhost:4318/v1/traces',
+};
+
+function startService(name, dir, port, extraArgs = []) {
+  const proc = spawn('node', [...extraArgs, 'dist/index.js'], {
     cwd: dir,
-    env: { ...process.env, PORT: port },
+    env: { ...LOCAL_DEMO_ENV, ...process.env, PORT: String(port) },
     stdio: 'pipe'
   });
   proc.stdout.on('data', d => console.log(`[${name}] ${d.toString().trim()}`));
@@ -14,11 +20,32 @@ function startService(name, dir, port) {
   return proc;
 }
 
-function waitPort(port) {
-  return new Promise((resolve) => {
+function waitPort(port, proc, timeoutMs = 30000) {
+  return new Promise((resolve, reject) => {
+    const deadline = Date.now() + timeoutMs;
+    let settled = false;
+    const onExit = (code) => {
+      if (!settled) {
+        settled = true;
+        reject(new Error(`Service on port ${port} exited early with code ${code}`));
+      }
+    };
+    proc?.once('exit', onExit);
     const check = () => {
+      if (settled) return;
+      if (Date.now() > deadline) {
+        settled = true;
+        proc?.off('exit', onExit);
+        reject(new Error(`Timed out waiting for port ${port} after ${timeoutMs}ms`));
+        return;
+      }
       const req = http.get(`http://localhost:${port}/health`, (res) => {
-        resolve();
+        res.resume();
+        if (!settled) {
+          settled = true;
+          proc?.off('exit', onExit);
+          resolve();
+        }
       });
       req.on('error', () => setTimeout(check, 100));
     };
@@ -58,47 +85,55 @@ function httpJson(urlStr, method = 'GET', body = null, extraHeaders = {}) {
 (async () => {
   const services = [];
   try {
-    console.log('[1/5] Booting all 7 microservices & web storefronts...');
+    console.log('[1/5] Booting all 10 microservices & web storefronts...');
     services.push(startService('MockPaymentAPI', 'apps/demo-store/mock-payment-api', 4000));
     services.push(startService('PaymentService', 'apps/demo-store/payment-service', 3003));
     services.push(startService('AuthService', 'apps/demo-store/auth-service', 3001));
     services.push(startService('OrderService', 'apps/demo-store/order-service', 3002));
-    services.push(startService('APIGateway', 'apps/demo-store/api-gateway', 3000));
+    services.push(startService('CatalogService', 'apps/demo-store/catalog-service', 3004));
+    services.push(startService('ReviewService', 'apps/demo-store/review-service', 3005));
+    services.push(startService('RecommendationService', 'apps/demo-store/recommendation-service', 3006));
+    services.push(startService('APIGateway', 'apps/demo-store/api-gateway', 3000, ['--import', './lib/telemetry/preload.mjs']));
     services.push(startService('MasterErrorInjector', 'apps/demo-store/frontend', 4002));
     services.push(startService('AmazonStorefront', 'apps/demo-store/amazon-store', 4003));
 
-    console.log('[2/5] Waiting for all 7 health checks to pass...');
+    console.log('[2/5] Waiting for all 10 health checks to pass...');
     await Promise.all([
       waitPort(4000),
       waitPort(3003),
       waitPort(3001),
       waitPort(3002),
+      waitPort(3004),
+      waitPort(3005),
+      waitPort(3006),
       waitPort(3000),
       waitPort(4002),
       waitPort(4003)
     ]);
-    console.log('✔ All 7 services are online and responding!\n');
+    console.log('✔ All 10 services are online and responding!\n');
 
     console.log('[3/5] Verifying UI servers:');
     // Check Master Error Injector (:4002)
-    const masterRes = await new Promise(res => {
+    const masterRes = await new Promise((res, rej) => {
       http.get('http://localhost:4002/', r => {
         let d = ''; r.on('data', c => d += c); r.on('end', () => res(d));
-      });
+      }).on('error', rej);
     });
-    if (masterRes.includes('Master Error Injector')) {
-      console.log('  ✔ Master Error Injector UI (:4002) verified.');
+    if (!masterRes.includes('Master Error Injector')) {
+      throw new Error('Master Error Injector UI (:4002) verification failed');
     }
+    console.log('  ✔ Master Error Injector UI (:4002) verified.');
 
     // Check Amazon Storefront (:4003)
-    const amzRes = await new Promise(res => {
+    const amzRes = await new Promise((res, rej) => {
       http.get('http://localhost:4003/', r => {
         let d = ''; r.on('data', c => d += c); r.on('end', () => res(d));
-      });
+      }).on('error', rej);
     });
-    if (amzRes.includes('amazon.com') && amzRes.includes('Featured Developer Gear')) {
-      console.log('  ✔ Amazon Storefront UI (:4003) verified.');
+    if (!amzRes.includes('amazon.com') || !amzRes.includes('Featured Developer Gear')) {
+      throw new Error('Amazon Storefront UI (:4003) verification failed');
     }
+    console.log('  ✔ Amazon Storefront UI (:4003) verified.');
 
     console.log('\n[4/5] Testing Per-Request Failure Simulation (headers):');
 
@@ -164,7 +199,16 @@ function httpJson(urlStr, method = 'GET', body = null, extraHeaders = {}) {
     process.exitCode = 1;
   } finally {
     console.log('Shutting down services...');
-    services.forEach(p => p.kill());
+    services.forEach(p => {
+      if (!p.pid || p.killed) return;
+      try {
+        if (process.platform === 'win32') {
+          execSync(`taskkill /pid ${p.pid} /T /F`, { stdio: 'ignore' });
+        } else {
+          p.kill();
+        }
+      } catch (_) {}
+    });
     setTimeout(() => process.exit(process.exitCode || 0), 1000);
   }
 })();
