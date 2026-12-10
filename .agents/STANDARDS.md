@@ -1,114 +1,48 @@
-# BackendBhai — Project Standards
+# BackendBhai — Engineering Standards
 
-> **Last Updated:** September 6, 2026
-> **Applies to:** All five workstreams
-
----
-
-## Architecture Standards
-
-- **Contract-first development** — Design interfaces before implementation
-- **Modular design** — Each component has a single responsibility
-- **Clear boundaries** — Workstreams communicate through contracts, not implementation
-- **Dependency inversion** — Depend on abstractions where useful
-- **No unnecessary coupling** — Services should be independently testable and deployable
-- **Failure isolation** — Failure in one component must not cascade to unrelated components
+> **Applies to:** All active packages (`apps/devtools-core`, `apps/devtools-ui`, `apps/telemetry-collector`, `apps/demo-store`, `packages/instrumentation`, `packages/shared`)
 
 ---
 
-## Backend Standards
+## Core Architecture
 
-- **Language:** TypeScript
-- **Runtime:** Node.js
-- **HTTP Framework:** Fastify (DevTools core server)
-- **HTTP Framework (Demo Services):** Express.js (simulated backend)
-- **Database:** PostgreSQL (both devtools and ecommerce databases)
-- **Cache:** Redis (simulated backend session/cart cache)
-- **API Style:** REST APIs (JSON request/response)
-- **WebSocket:** Only where explicitly specified (live updates: `new_request`, `replay_complete`)
-- **Error Handling:** Structured error responses with consistent format (see `contracts/API.md`)
-- **Configuration:** Environment variables for connection strings, ports, feature flags
-- **Logging:** Structured JSON logging with trace context injection
+- **Contract-first wire types:** Keep `contracts/`, `packages/shared/src/types.ts`, `apps/devtools-core`, `apps/devtools-ui/src/api/client.ts`, and `packages/instrumentation/src/local/` aligned in `camelCase`.
+- **Telemetry-driven discovery:** Never hardcode service names to infer node kinds or topology; derive `gateway`, `service`, `database`, `cache`, `queue`, and `external` from span attributes and call structure (`path-normalizer.ts` and `otlp-local.ts`).
+- **No fabricated data:** Every displayed metric, hop, and call must come from real telemetry. Empty state is explicit; offline DB returns `503`.
+- **Cross-platform:** All CLI scripts and tooling must run cleanly on Windows (`pwsh`/`cmd`), macOS, and Linux.
 
 ---
 
-## Frontend Standards
+## Backend (`apps/devtools-core` & `packages/instrumentation`)
 
-- **Framework:** React 18+
-- **Language:** TypeScript
-- **Build Tool:** Vite
-- **State Management (Client):** Zustand
-- **State Management (Server):** React Query (TanStack Query)
-- **Styling:** Tailwind CSS
-- **UI Components:** shadcn/ui (component library)
-- **Waterfall Visualization:** Custom SVG (no D3 dependency)
-- **Service Topology:** React Flow (if implemented — Tier 3)
-- **Desktop-first:** No responsive mobile layout
-- **Dark-only design:** No light mode, no dark mode toggle (per UI freeze)
-- **Virtual Scrolling:** `@tanstack/react-virtual` for request list
-- **Routing:** React Router
-- **API Client:** Typed fetch functions with React Query hooks
+- **Runtime:** Node.js `>= 20`, TypeScript, pnpm `>= 9`.
+- **Core API:** Fastify (`:4001`), PostgreSQL 16 (host `:5433`, migrations `001`–`005`), WebSocket (`/ws`), OTLP HTTP receiver (`/v1/traces`, JSON + Protobuf).
+- **Local Inspector:** Zero-DB loopback server (`127.0.0.1` / `localhost` / `[::1]` Host & Origin check), SSE (`/api/local/events`), OTLP/JSON ingest (`/v1/traces`), strict CSP (`default-src 'self'; style-src 'self' 'unsafe-inline'`).
+- **Security:**
+  - Defense-in-depth redaction across `bodyCapture.ts`, `infrastructure/otel-collector-config.yaml` (`transform` processor), and `apps/devtools-core/src/services/redactor.ts`.
+  - Block link-local / cloud metadata IPs (`169.254.0.0/16`, `metadata.google.internal`) in Replay & Discovery unless `ALLOW_PRIVATE_URLS=true`.
+  - Block mutating Discovery probes (`POST`/`PUT`/`DELETE`/`PATCH`) unless `ALLOW_MUTATING_PROBES=true`.
 
 ---
 
-## Telemetry Standards
+## Frontend (`apps/devtools-ui`)
 
-- **Framework:** OpenTelemetry (Node.js SDK)
-- **Trace Context:** W3C Trace Context (`traceparent` header)
-- **Export Protocol:** OTLP HTTP (Collector to DevTools server)
-- **Collector:** Separate Docker container (`otel/opentelemetry-collector-contrib`)
-- **Auto-Instrumentation:** Express HTTP, pg (PostgreSQL), Redis
-- **Request Body Capture:** Shared Express middleware (adds `req.body` as span attribute)
-- **Response Body Capture:** Shared Express middleware (adds response body as span attribute)
-- **Log Correlation:** Console.log monkey-patch injects `trace_id` and `span_id`
-- **Semantic Conventions:** Follow OTel semantic conventions for HTTP, database, and external call attributes
+- **Stack:** React 18, TypeScript, Vite, Tailwind CSS v4 (`@theme` warm light `earth-*` palette in `src/index.css` — do not add a Tailwind v3 `tailwind.config.js`), `lucide-react` icons.
+- **State & Fetching:** Typed `fetch` client (`src/api/client.ts`), custom hooks (`useFluidCamera`, `useDynamicTopology`, `useTraceData`, `usePanelResize`), and pure reducer state machines (`src/machines/` — tested by `apps/devtools-core/tests/ui-state-machines.test.ts`). No heavy external graph/state frameworks.
+- **Fluid & Sharp UX:** 120fps on-demand RAF camera with integer 2D settle (`willChange: 'auto'` at rest so zoomed text/SVGs stay crisp), `prefers-reduced-motion` support, keyboard shortcuts, and clean adaptation for local inspector mode (`isLocalInspector`).
+- **Existing test contracts:** Preserve the `"System Topology Graph"` heading and root `data-*` diagnostic attributes.
 
 ---
 
-## Testing Standards
+## Telemetry (`apps/telemetry-collector`)
 
-- **Unit Tests:** Where appropriate (services, utilities, data transformations)
-- **API Tests:** All REST endpoints tested with real database (Vitest + supertest)
-- **Integration Tests:** Cross-component tests (telemetry → core → frontend)
-- **End-to-End Tests:** Full vertical slice validation
-- **Test Framework:** Vitest
-- **Demo Scenarios:** Deterministic, seeded, reproducible
-- **Mock Usage:** All workstreams must be testable with mock/fixture data
-- **Coverage Target:** >80% on core business logic (services, transformations)
+- Export OTLP HTTP to `:4318/v1/traces` with W3C `traceparent` propagation.
+- After modifying `apps/telemetry-collector/src/`, rebuild (`pnpm --filter @backendbhai/telemetry-collector build`) and sync (`node scripts/sync-telemetry.js`).
 
 ---
 
-## Security Standards
+## Testing & Verification
 
-- **Local-first:** All services run on localhost
-- **Fake credentials only:** Demo database uses fake users, fake payments, fake orders
-- **Telemetry redaction:** Two-layer approach:
-  1. OTel Collector: redact `authorization`, `cookie`, `x-api-key` headers
-  2. DevTools server: redact `password`, `token`, `secret`, `credit_card`, `ssn` in body fields
-- **No real secrets:** No production API keys, no real credentials
-- **Replay safety:** Replay only executes against simulated backend (localhost:3000)
-- **Access control:** None required for hackathon (local-only deployment)
-
----
-
-## Git Standards
-
-- **Small, focused commits:** One logical change per commit
-- **Descriptive commit messages:** Explain what changed and why
-- **No generated junk:** Do not commit `node_modules/`, build output, IDE files
-- **No secrets:** Do not commit API keys, passwords, or credentials
-- **No unrelated changes:** Keep commits scoped to a single workstream when possible
-- **Branch naming:** `feat/workstream-name/short-description` or `fix/workstream-name/short-description`
-- **Contract changes:** Always update `contracts/` and document in `.ai/DECISIONS.md`
-
----
-
-## Code Quality Standards
-
-- **TypeScript strict mode** where possible
-- **No `any` types** in new code (use proper types or `unknown`)
-- **Consistent error handling:** All async operations wrapped in try/catch
-- **No console.log in production code** (use structured logger)
-- **Shared types:** All cross-workstream types live in `packages/shared-types/`
-- **No hardcoded values:** Use environment variables for configuration
-- **Fail gracefully:** Components must handle missing data, network errors, and partial failures
+- **Unit/Integration:** Vitest (`apps/devtools-core/tests/`) + Node test runner (`packages/instrumentation/tests/`).
+- **Live Contract Tests:** `pnpm test:contract` (`tests/contract/`).
+- Keep zero unused locals/parameters (`tsc --noEmit --noUnusedLocals --noUnusedParameters`).

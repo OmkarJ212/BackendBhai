@@ -1,62 +1,67 @@
-# BackendBhai Request Inspector
+# `@backendbhai/instrument` — Local Request Inspector & OTel Wrapper
 
-Inspect live HTTP requests to your local Node.js backend. BackendBhai starts the System Topology Graph on `127.0.0.1` and prints its URL. Send a request to your app to see the service on the graph. Select a request in the sidebar to highlight its service and see the HTTP status and timing.
+Zero-config local request inspector and OpenTelemetry wrapper for Node.js (`>= 20`). Starts the **System Topology Graph** on loopback (`127.0.0.1`), captures live requests and outbound calls, and requires no Docker or database.
 
-## Install from GitHub
+> Full multi-service and standalone setup guide: [../../SETUP_GUIDE.md](../../SETUP_GUIDE.md)
 
-From your Node.js app directory, install the published package and wrap your usual start
-command. [BackendBhai v0.1.1 release](https://github.com/sameer-codes-ai/BackendBhai/releases/tag/maybeWorking)
+## Install
 
+From the prebuilt release:
 ```sh
 npm install --save-dev "https://github.com/sameer-codes-ai/BackendBhai/releases/download/maybeWorking/backendbhai-instrument-0.1.1.tgz"
-npx backendbhai npm run dev
 ```
 
-For a plain Node.js entry point, use `npx backendbhai node server.js`. Open the Inspector
-URL printed in the terminal and send a request to your app on its usual port.
-
-## Build a tarball from source
-
-With the BackendBhai workspace dependencies installed, run:
-
+Or pack from a local BackendBhai checkout:
 ```sh
-cd packages/instrumentation
-npm pack
-```
-
-From your Node.js app directory, install the generated tarball and wrap your usual start command:
-
-```sh
+pnpm -r build
+cd packages/instrumentation && npm pack
 npm install --save-dev /path/to/backendbhai-instrument-0.1.1.tgz
-npx backendbhai node server.js
 ```
 
-The inspector shows pending, completed, and aborted HTTP requests, including error status codes. The session keeps the most recent 500 requests in memory. Capture includes the request path and excludes query strings, headers, and bodies. Node.js 20 or newer is required.
+## Usage
+
+```sh
+npx backendbhai --open                          # Auto-detect dev/start script & DB deps
+npx backendbhai init                            # Add non-destructive "dev:inspect" script
+npx backendbhai --open npm run dev              # Wrap an explicit command
+npx backendbhai --deep --open npm run dev       # Include SQL, Redis, MongoDB, Prisma, gRPC/Firestore
+npx backendbhai --port 4005 --service api --open node server.js
+npx backendbhai --connect http://127.0.0.1:4005 --service worker npm run dev:worker
+```
+
+- **Default (`--lite`)**: Captures incoming HTTP routes (`pending`, `completed`, `aborted`) and outbound `http`/`https`/`fetch` calls (keeps latest 500 traces in memory; strips query strings, headers, and bodies).
+- **Deep (`--deep`)**: Loads `@opentelemetry/auto-instrumentations-node` + `@prisma/instrumentation` and streams OTLP/JSON traces into the local inspector's `/v1/traces` endpoint, capturing Postgres, MySQL, MongoDB, Redis, Prisma, and gRPC (including cloud DBs like Firestore).
+- **Local endpoints**: `GET /api/v1/requests`, `GET /api/v1/topology`, `GET /api/v1/traces/:id/path`, `GET /api/v1/traces/:id/node/:nodeId`, `GET /api/local/events` (SSE), `POST /v1/traces` (OTLP/JSON). Accepts `127.0.0.1`, `localhost`, and `[::1]` Host/Origin headers.
 
 ## Configuration
 
-### CLI Flags
-
-Pass options before your target command (e.g., `npx backendbhai --port 4500 --open npm run dev`):
+### CLI Flags (pass before your command)
 
 | Flag | Purpose |
 | --- | --- |
-| `-p, --port <port>` | Loopback port for the local inspector (`0`–`65535`) |
-| `-s, --service <name>` | Override the service label in request details |
-| `--open` | Automatically open the inspector URL in your browser |
-| `-v, --version` | Print the `@backendbhai/instrument` version |
-| `-h, --help` | Print CLI usage help |
+| `-p, --port <port>` | Loopback port (`0`–`65535`, default: random free port) |
+| `-s, --service <name>` | Override detected service name |
+| `--deep` | Enable full OTel auto-instrumentation into the local inspector |
+| `--lite` | Force fast HTTP/fetch-only mode |
+| `--connect <url>` | Stream OTLP traces into an already-running local inspector |
+| `--open` | Open the inspector URL in the default browser |
+| `-v, --version` / `-h, --help` | Print version or usage |
 
 ### Environment Variables
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
-| `BACKENDBHAI_PORT` | Loopback port for the inspector | An available port |
-| `BACKENDBHAI_SERVICE_NAME` | Service label in request details | Project package name |
-| `BACKENDBHAI_EMBEDDED` | Select local inspection with `true` or OpenTelemetry export with `false` | Local when an OTLP endpoint is absent |
+| `BACKENDBHAI_PORT` | Loopback port for the local inspector | Random free port (`0`) |
+| `BACKENDBHAI_SERVICE_NAME` | Override service label | `OTEL_SERVICE_NAME` or `package.json` `name` |
+| `BACKENDBHAI_DEEP` | Set to `true` to default to `--deep` | `false` |
+| `BACKENDBHAI_EMBEDDED` | `true` = local inspector; `false` = export OTLP to external collector | `true` unless OTLP endpoint is set |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Target OTLP collector URL when `BACKENDBHAI_EMBEDDED=false` | `http://localhost:4318/v1/traces` |
 
-For an existing collector, set `BACKENDBHAI_EMBEDDED=false` and use `OTEL_EXPORTER_OTLP_ENDPOINT` for its base URL or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` for the exact traces URL. This mode uses the package's existing OpenTelemetry instrumentation.
+You can also `require('@backendbhai/instrument')` at the top of a CommonJS entrypoint to run the inspector in-process.
 
-You can also load `require('@backendbhai/instrument')` at the top of a CommonJS entry point. In local mode, this runs the inspector inside the app process. The CLI keeps the inspector in its own process for the lifetime of the wrapped command.
+## Development & Tests
 
-From a source checkout, run `npm test` in `packages/instrumentation` to build the package and exercise the CLI against a local HTTP fixture.
+```sh
+cd packages/instrumentation
+npm test   # Rebuilds dist + inspector UI bundle, runs local-inspector.test.cjs & regression.test.cjs
+```

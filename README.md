@@ -1,54 +1,22 @@
 # BackendBhai
 
-> **Inspect backend requests in your browser.**
+> **Inspect backend requests, service dependencies, and failure root causes in your browser.**
 >
-> **Using an AI coding agent?** Point your agent to [AGENT_SETUP.md](AGENT_SETUP.md) and ask it to set up BackendBhai in your repository.
+> - **Attach to your own app (zero code changes):** [SETUP_GUIDE.md](SETUP_GUIDE.md)
+> - **Using an AI coding agent?** Point it to [AGENT_SETUP.md](AGENT_SETUP.md)
 
-BackendBhai pairs a local Node.js request inspector with a standalone OpenTelemetry
-platform. Both use the System Topology Graph dashboard. The local inspector shows
-incoming requests as they happen. The standalone platform records traces and maps
-dependencies from the spans your services export.
+BackendBhai pairs a zero-Docker **local Node.js request inspector** (`@backendbhai/instrument`) with a **standalone OpenTelemetry platform** (PostgreSQL + OTel Collector + Replay & Discovery). Both use the same System Topology Graph dashboard.
 
-## Install the Node.js inspector
+## Quick install (your own Node.js app)
 
-Use **Node.js 20 or newer** and npm. Open a terminal in your app's directory, next
-to its `package.json`. Install the prebuilt package from the public GitHub release.
-[BackendBhai v0.1.1 release](https://github.com/sameer-codes-ai/BackendBhai/releases/tag/maybeWorking)
+Requires **Node.js >= 20**:
 
 ```sh
 npm install --save-dev "https://github.com/sameer-codes-ai/BackendBhai/releases/download/maybeWorking/backendbhai-instrument-0.1.1.tgz"
 npx backendbhai --open
 ```
 
-`npx backendbhai --open` auto-detects your `package.json` dev/start script and framework/DB dependencies (or run `npx backendbhai init` once to save a `"dev:inspect"` script). You can also wrap any explicit start command:
-
-| Your usual command | With BackendBhai |
-| --- | --- |
-| `npm run dev` | `npx backendbhai npm run dev` |
-| `npm start` | `npx backendbhai npm start` |
-| `node server.js` | `npx backendbhai node server.js` |
-
-**Requirements for 1-command auto-detect to work cleanly:**
-- **Node.js >= 20** and `@backendbhai/instrument` installed (or built locally with `npm pack` in `packages/instrumentation`).
-- **Runnable script or JS entry**: `package.json` needs a standard script (`dev`, `start:dev`, `develop`, `serve`, `start`) or a built `.js`/`.mjs`/`.cjs` entry file (`main`, `server.js`, `index.js`, `app.js`). TypeScript-only projects without a `dev`/`start` script should pass the command explicitly (e.g., `npx backendbhai tsx src/index.ts`).
-- **ESM (`"type": "module"`)**: Default HTTP/fetch inspection works for both CommonJS and ESM. `--deep` mode instruments CommonJS packages (including `express`/`pg` imported from ESM); for pure ESM `node:http` servers without CJS frameworks, use `--lite` (default when no DB/framework deps are present).
-- **No conflicting `.env` overrides**: `backendbhai` ignores stale shell `OTEL_EXPORTER_OTLP_ENDPOINT` values unless `BACKENDBHAI_EMBEDDED=false` or `--connect` is set, so avoid `dotenv.config({ override: true })` overwriting `OTEL_EXPORTER_OTLP_*`.
-- **Non-Node apps (Python / Go / Java)**: `npx backendbhai <cmd>` automatically injects `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_PROTOCOL=http/json`, provided the OpenTelemetry agent/SDK is already installed in that project (e.g., `opentelemetry-instrument` for Python or `opentelemetry-javaagent.jar` for Java).
-
-1. Open the **Inspector** URL printed in your terminal, such as `http://127.0.0.1:54321`.
-2. Send a request to your app on **its usual port** through its frontend, browser, or API client.
-3. Select the request in the dashboard sidebar to highlight its service and see its HTTP status and duration.
-
-Version 0.1.1 shows pending, completed, and aborted requests and keeps the most recent
-500 in memory for each session. The inspector captures request paths, methods, status
-codes, and timings. Local graph nodes represent observed services. For downstream
-HTTP and database dependencies, send instrumented spans to the
-[standalone collector](#connecting-your-own-product).
-See the [package configuration](packages/instrumentation/README.md#configuration)
-to choose a port or set the service name.
-
-If your terminal already has an OTLP endpoint configured, set `BACKENDBHAI_EMBEDDED=true`
-before starting the app to open the local inspector.
+Use `--deep` to trace databases, Redis, Prisma, and gRPC/Firestore, or run `npx backendbhai init` to add a `dev:inspect` script. For local tarball packing, multi-service setups, non-Node languages, CLI flags, and env vars, see **[SETUP_GUIDE.md](SETUP_GUIDE.md)**.
 
 ---
 
@@ -342,83 +310,15 @@ curl -X POST http://localhost:3000/api/simulation/reset
 
 ## Connecting your own product
 
-Use the standalone platform to inspect traces from services that export OpenTelemetry.
-It builds its topology from the dependencies recorded in those spans.
-
-### Step 1 — Run the platform alone
+Start only the platform containers (no demo apps):
 
 ```bash
 docker compose up -d --build
 ```
 
-### Step 2 — Point your application at the collector
+Then point any OpenTelemetry-instrumented service at `http://localhost:4318/v1/traces` (OTLP HTTP) or `localhost:4317` (OTLP gRPC) with `OTEL_SERVICE_NAME` set, and open `http://localhost:4001`.
 
-Configure your OpenTelemetry trace exporter to send OTLP to `http://localhost:4318`
-(HTTP) or `localhost:4317` (gRPC). Give each instrumented service a distinct
-`OTEL_SERVICE_NAME` so its spans group under the right node. For an app running on
-another machine, use a collector address it can reach.
-
-For Node.js, [install the release package](#install-the-nodejs-inspector), then run
-your app with the collector endpoint set. In Bash:
-
-```bash
-export BACKENDBHAI_EMBEDDED=false
-export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
-export OTEL_SERVICE_NAME=my-service
-npx backendbhai npm run dev
-```
-
-In PowerShell:
-
-```powershell
-$env:BACKENDBHAI_EMBEDDED = 'false'
-$env:OTEL_EXPORTER_OTLP_ENDPOINT = 'http://localhost:4318'
-$env:OTEL_SERVICE_NAME = 'my-service'
-npx backendbhai npm run dev
-```
-
-For other runtimes, configure tracing with the official OpenTelemetry guide for your
-language. [Python](https://opentelemetry.io/docs/languages/python/) · [Java agent](https://opentelemetry.io/docs/zero-code/java/agent/) · [Go](https://opentelemetry.io/docs/languages/go/)
-
-Send traffic to your application, then open <http://localhost:4001> and select a trace
-to inspect its recorded services, dependencies, and timing.
-
-### Step 3 (optional) — Tell the platform where your product lives
-
-Some features (request replay, endpoint probing) need to reach your product. Telemetry
-records the *caller's* view of a URL, which the platform may not be able to resolve — a
-recorded `localhost:3000` means something different inside a container. Set:
-
-```bash
-PRODUCT_NAME=My Product
-PRODUCT_BASE_URL=http://my-gateway:3000
-```
-
-on the `devtools-core` service. `docker-compose.demo.yml` shows exactly this pattern.
-
-### Step 4 (optional) — Explore the API surface
-
-BackendBhai learns your endpoints three ways:
-
-- **Observed** — every request you serve is recorded automatically. Free and zero risk.
-- **From a spec** — import an OpenAPI document for complete coverage:
-
-  ```bash
-  curl -X POST http://localhost:4001/api/v1/discovery/openapi -H "Content-Type: application/json" -d "{\"serviceName\":\"my-service\",\"specUrl\":\"http://localhost:8080/openapi.json\"}"
-  ```
-
-- **By probing** — actively call the discovered endpoints so the resulting telemetry
-  builds the graph:
-
-  ```bash
-  curl -X POST http://localhost:4001/api/v1/discovery/probe -H "Content-Type: application/json" -d "{\"baseUrl\":\"http://localhost:3000\",\"dryRun\":true}"
-  ```
-
-> **Safety.** Probing sends real traffic to a real product. Only `GET`, `HEAD` and
-> `OPTIONS` run by default. Anything that could change data is refused with HTTP 403
-> unless you explicitly pass `"allowMutating": true`. Always run `dryRun` first to see
-> the plan. Endpoints with path parameters (`/orders/{id}`) are skipped, because guessing
-> identifiers is not safe.
+For step-by-step Node.js, Python, Java, Go, multi-service local, Replay (`PRODUCT_BASE_URL`), and OpenAPI/Probe discovery instructions, see **[SETUP_GUIDE.md](SETUP_GUIDE.md)**.
 
 ---
 
@@ -444,16 +344,16 @@ Base URL `http://localhost:4001`.
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| `GET` | `/api/v1/topology` | Services and dependencies with measured avg/p95 |
+| `GET` | `/api/v1/topology?granularity=service\|endpoint&window=24` | Services/endpoints and dependencies with measured avg/p95 |
 | `GET` | `/api/v1/discovery/endpoints` | Every endpoint the platform knows about |
 | `POST` | `/api/v1/discovery/openapi` | Import an OpenAPI document |
-| `POST` | `/api/v1/discovery/probe` | Execute discovered endpoints |
+| `POST` | `/api/v1/discovery/probe` | Execute discovered endpoints (`dryRun` supported) |
 
 ### Replay
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| `POST` | `/api/v1/replay` | Re-issue a recorded request (`{"traceId":"..."}`) |
+| `POST` | `/api/v1/replay` | Re-issue a recorded request (`{"traceId":"...","overrides":{...}}`) |
 | `GET` | `/api/v1/replay/:replayId` | Fetch a replay result |
 | `GET` | `/api/v1/compare/:replayId` | Measured diff: status, duration, body |
 
@@ -461,8 +361,9 @@ Base URL `http://localhost:4001`.
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| `POST` | `/v1/traces` | OTLP traces — JSON or protobuf |
-| `WS` | `/ws` | Live `new_request` events |
+| `POST` | `/v1/traces` | OTLP traces — JSON or protobuf (alias: `/api/v1/telemetry/traces`) |
+| `POST` | `/v1/logs` | OTLP logs receiver endpoint |
+| `WS` | `/ws` | Live `connected`, `new_request`, and `trace_update` events |
 
 ---
 
@@ -613,12 +514,14 @@ cd apps/devtools-core && pnpm dev
 ### Run the tests
 
 ```bash
-cd apps/devtools-core && pnpm test
+pnpm test              # Offline tests (devtools-core Vitest + @backendbhai/instrument CLI & regression tests)
+pnpm test:contract     # Live-stack contract tests (requires demo stack running on :3000 and :4001)
 ```
 
 ### Type-check without emitting
 
 ```bash
+pnpm --filter devtools-ui lint
 cd apps/devtools-core && npx tsc --noEmit
 ```
 
@@ -656,11 +559,14 @@ backendbhai/
 │       ├── mock-payment-api/       # :4000  external provider
 │       ├── frontend/               # :4002  ArrayMart Ops Console
 │       └── amazon-store/           # :4003  ArrayMart storefront
-├── packages/shared/            # Shared TypeScript types
+├── packages/
+│   ├── instrumentation/        # @backendbhai/instrument CLI & zero-config local inspector
+│   └── shared/                 # @backendbhai/shared TypeScript wire contracts
 ├── infrastructure/             # Collector config, database init
-├── scripts/                    # Seeding, traffic generation, verification
+├── scripts/                    # Seeding, traffic generation, telemetry sync, verification
+├── tests/                      # Live contract tests and OTLP fixtures
 ├── contracts/                  # API, events, telemetry, data-model contracts
-└── docs/                       # Additional documentation
+└── docs/                       # Historical initialization notes
 ```
 
 ---
@@ -694,7 +600,7 @@ These are enforced, not aspirational. They are why you can trust what the UI sho
 | Storage | PostgreSQL 16 |
 | Telemetry | OpenTelemetry, OTLP (HTTP + gRPC), W3C Trace Context |
 | Infrastructure | Docker Compose |
-| Testing | Vitest |
+| Testing | Vitest (`devtools-core`, contract tests) + Node test runner (`@backendbhai/instrument`) |
 
 ---
 

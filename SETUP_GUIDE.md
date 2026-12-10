@@ -1,109 +1,87 @@
 # BackendBhai — Project Setup Guide
 
-This guide walks you through attaching **BackendBhai** to **your own application codebase** — with **zero code changes** to your app — so you can see a live **API Call Graph**, inspect what API calls what, and pinpoint the exact failing node whenever a request breaks.
+Attach **BackendBhai** to your own application with zero code changes to get a live **System Topology Graph**, per-call breakdown (HTTP, gRPC/Firestore, SQL, Redis, Prisma), and root-cause failure tracing.
+
+> Using an AI coding agent? Point it to [AGENT_SETUP.md](AGENT_SETUP.md).
 
 ---
 
-## Choose Your Setup Mode
+## Choose Your Mode
 
-| Your Project | Recommended Mode | Needs Docker? | What You Get |
+| Setup | Mode | Docker? | Captures |
 | :--- | :--- | :---: | :--- |
-| **Single Node.js app** (Express, Fastify, NestJS, Next.js, Koa, Hono, raw `http`) | **Local Mode** (`npx backendbhai`) | No | Live incoming routes + outbound `http`/`https`/`fetch` call graph + root-cause failure pinpointing (`<10ms` overhead) |
-| **Node.js app + Postgres / MySQL / Redis / MongoDB / Prisma** | **Local Deep Mode** (`npx backendbhai --deep`) | No | Everything above **plus** automatic DB, cache, queue, and Prisma call tracing |
-| **Multiple local microservices** (Node.js + any other language) | **Shared Local Mode** (`--port` + `--connect`) | No | Unified multi-service API call graph in one browser tab without Docker |
-| **Any language (Python, Go, Java, .NET, Rust, Node.js) + Persistent History + Request Replay** | **Standalone Platform** (`docker compose up -d`) | Yes | Full PostgreSQL trace persistence, OTLP HTTP/gRPC collector, and Replay Console |
+| Single Node.js app | `npx backendbhai --open` | No | Incoming HTTP routes + outbound `http`/`https`/`fetch` calls |
+| Node.js + DB / Redis / Prisma / gRPC | `npx backendbhai --deep --open` | No | Everything above + Postgres, MySQL, MongoDB, Redis, Prisma, gRPC/Firestore |
+| Multiple local services | `--port` + `--connect` | No | Unified multi-service graph in one browser tab |
+| Any language + history + Replay / Discovery | `docker compose up -d` | Yes | PostgreSQL persistence, OTLP HTTP/gRPC collector, Replay Studio, OpenAPI Discovery |
+
+**Prerequisites:** Node.js >= 20 (always), pnpm >= 9 (if packing from source), Docker Desktop (Path 3 only).
 
 ---
 
-## Prerequisites
+## Path 1: Single Node.js App (No Docker)
 
-- **Node.js >= 20** (required for `@backendbhai/instrument`)
-- **pnpm >= 9** (only needed if building `@backendbhai/instrument` from this repository)
-- **Docker Desktop** (only needed for **Path 3 — Standalone Platform**)
+### 1. Install `@backendbhai/instrument` as a devDependency
 
----
-
-## Path 1: Single Node.js Project (Fastest — Zero Docker)
-
-### Step 1: Build and Install `@backendbhai/instrument` into Your Project
-
-If you are installing from a local checkout of BackendBhai:
-
+From the prebuilt release:
 ```sh
-# 1. Inside the BackendBhai repository:
-pnpm install
-pnpm -r build
-cd packages/instrumentation
-npm pack
-# Creates: backendbhai-instrument-0.1.1.tgz
+npm install --save-dev "https://github.com/sameer-codes-ai/BackendBhai/releases/download/maybeWorking/backendbhai-instrument-0.1.1.tgz"
 ```
 
-Now switch to **your own project's directory** and install the tarball as a dev dependency:
-
+Or pack from a local BackendBhai checkout:
 ```sh
-# 2. Inside YOUR project directory:
+# Inside BackendBhai repo
+pnpm install && pnpm -r build
+cd packages/instrumentation && npm pack
+
+# Inside YOUR app directory
 npm install --save-dev /path/to/BackendBhai/packages/instrumentation/backendbhai-instrument-0.1.1.tgz
-# (or with pnpm: pnpm add -D /path/to/BackendBhai/packages/instrumentation/backendbhai-instrument-0.1.1.tgz)
 ```
 
-### Step 2: Run Your App (1 Command — Auto-Detected)
-
-From your project directory, either auto-detect & run directly or save a reusable `dev:inspect` script:
+### 2. Run
 
 ```sh
-# Option A: Auto-detect your package.json dev/start script & DBs immediately
+# Auto-detect dev/start script and DB/framework deps
 npx backendbhai --open
 
-# Option B: Auto-configure "dev:inspect" in package.json (or print exact command for Python/Go/Java)
+# Or save a non-destructive "dev:inspect" script in package.json
 npx backendbhai init
 
-# Option C: Wrap an explicit start command
+# Or wrap an explicit command
 npx backendbhai --open npm run dev
-npx backendbhai --open node server.js
-
-# Give your service a custom label and fixed inspector port
-npx backendbhai --port 4005 --service my-api --open npm run dev
+npx backendbhai --port 4005 --service my-api --deep --open npm run dev
 ```
 
-BackendBhai starts on loopback (`127.0.0.1`) and prints two URLs:
-
+Terminal prints:
 ```text
 [BackendBhai] Inspector: http://127.0.0.1:4005
 [BackendBhai] OTLP HTTP: http://127.0.0.1:4005/v1/traces
 ```
 
-Send a few requests to your app on its normal port. BackendBhai automatically captures:
-- Every incoming HTTP route (Express, Fastify, Next.js, Koa, Hono, raw `http`)
-- Every outbound `http.request`, `https.request`, Axios, `got`, and native `fetch()` (`undici`) call made while handling each request
-- Exact HTTP status codes, latencies, and network errors (`ECONNREFUSED`, `503`, timeouts)
+Send requests to your app on its normal port and open the Inspector URL.
 
-### Step 3 (Optional): Turn On `--deep` for Databases, Redis & Prisma
-
-If your app talks to **PostgreSQL, MySQL, MongoDB, Redis, Kafka, or Prisma**, add `--deep`:
-
-```sh
-npx backendbhai --deep --open npm run dev
-```
-
-`--deep` loads full OpenTelemetry auto-instrumentation (`@opentelemetry/auto-instrumentations-node` + `@prisma/instrumentation`) and exports traces straight into the embedded local inspector's `/v1/traces` endpoint — still with **no Docker and no external database**.
+**Notes:**
+- Add `--deep` to capture SQL, MongoDB, Redis, Prisma, and gRPC (e.g., Firestore) calls; `--lite` forces fast HTTP/fetch-only mode.
+- TypeScript-only apps without a `dev`/`start` script should pass the command explicitly (e.g., `npx backendbhai tsx src/index.ts`).
+- Avoid `dotenv.config({ override: true })` overwriting `OTEL_EXPORTER_OTLP_*`.
 
 ---
 
-## Path 2: Multiple Local Services Without Docker
+## Path 2: Multiple Local Services (No Docker)
 
-If your codebase has multiple local services (e.g., an API gateway + an orders service + a Python worker), stream them all into **one** local BackendBhai graph:
+Stream multiple local services into one inspector tab:
 
-**Terminal 1 — Start your first service and pin the inspector port:**
+**Terminal 1 (starts inspector on a fixed port):**
 ```sh
 npx backendbhai --port 4005 --service api-gateway --deep --open npm run dev:gateway
 ```
 
-**Terminal 2 — Connect another Node.js service to Terminal 1's inspector:**
+**Terminal 2 (connects another Node.js service):**
 ```sh
 npx backendbhai --connect http://127.0.0.1:4005 --service order-service npm run dev:orders
 ```
 
-**Terminal 3 (Optional) — Connect any Python / Go / Java / Rust service via standard OTLP:**
+**Terminal 3 (optional — Python / Go / Java / Rust via OTLP/JSON):**
 ```sh
 # macOS / Linux
 OTEL_SERVICE_NAME=billing-worker \
@@ -111,7 +89,6 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4005/v1/traces \
 OTEL_EXPORTER_OTLP_PROTOCOL=http/json \
 <your-start-command>
 ```
-
 ```powershell
 # Windows (PowerShell)
 $env:OTEL_SERVICE_NAME = "billing-worker"
@@ -120,42 +97,25 @@ $env:OTEL_EXPORTER_OTLP_PROTOCOL = "http/json"
 <your-start-command>
 ```
 
-All connected services propagate trace context automatically and appear together in the same live graph at `http://127.0.0.1:4005`.
-
 ---
 
 ## Path 3: Standalone Platform (Any Language + Persistence + Replay)
 
-Use this mode when you want **PostgreSQL trace history**, **high-volume OTLP HTTP/gRPC ingestion**, **polyglot apps** (Python, Go, Java, .NET, Rust, Node.js), or the **Replay Console**.
-
-### Step 1: Start the BackendBhai Platform
-
-From the BackendBhai repository root:
-
+### 1. Start the platform
+From the BackendBhai repo root (`docker-compose.yml` starts only Postgres `:5433`, OTel Collector `:4317`/`:4318`, and DevTools UI+API `:4001`):
 ```sh
-pnpm install
-pnpm -r build
+pnpm install && pnpm -r build
 docker compose up -d --build
 ```
+Open `http://localhost:4001`.
 
-> [!NOTE]
-> `docker-compose.yml` starts **only** the monitoring platform (PostgreSQL on `:5433`, OpenTelemetry Collector on `:4317` gRPC / `:4318` HTTP, and DevTools UI + API on `http://localhost:4001`) — it does not start any demo apps.
+### 2. Export traces from your app
 
-Open **http://localhost:4001** in your browser.
-
-### Step 2: Point Your Project's Telemetry at the Collector
-
-#### Node.js (Zero Code Changes)
-Install `@backendbhai/instrument` (see Path 1, Step 1) and run your app with `BACKENDBHAI_EMBEDDED=false`:
-
+**Node.js:**
 ```sh
 # macOS / Linux
-BACKENDBHAI_EMBEDDED=false \
-OTEL_SERVICE_NAME=my-service \
-OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318/v1/traces \
-npx backendbhai npm run dev
+BACKENDBHAI_EMBEDDED=false OTEL_SERVICE_NAME=my-service OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318/v1/traces npx backendbhai npm run dev
 ```
-
 ```powershell
 # Windows (PowerShell)
 $env:BACKENDBHAI_EMBEDDED = "false"
@@ -164,109 +124,73 @@ $env:OTEL_EXPORTER_OTLP_ENDPOINT = "http://localhost:4318/v1/traces"
 npx backendbhai npm run dev
 ```
 
-#### Python (FastAPI, Flask, Django — Zero Code Changes)
+**Python (FastAPI / Flask / Django):**
 ```sh
 pip install opentelemetry-distro opentelemetry-exporter-otlp
 opentelemetry-bootstrap -a install
-
-OTEL_SERVICE_NAME=my-python-api \
-OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 \
-OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
-opentelemetry-instrument uvicorn main:app --port 8000
+OTEL_SERVICE_NAME=my-python-api OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
+  opentelemetry-instrument uvicorn main:app --port 8000
 ```
 
-#### Java (Spring Boot / Quarkus — Zero Code Changes)
-Download the [OpenTelemetry Java Agent](https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases) and launch:
+**Java (Spring Boot / Quarkus):**
 ```sh
-OTEL_SERVICE_NAME=my-java-api \
-OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 \
-OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
-java -javaagent:opentelemetry-javaagent.jar -jar app.jar
+OTEL_SERVICE_NAME=my-java-api OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
+  java -javaagent:opentelemetry-javaagent.jar -jar app.jar
 ```
 
-#### Go / .NET / Rust / Any OTel SDK
-Configure your OTLP trace exporter with:
-- **HTTP endpoint:** `http://localhost:4318/v1/traces` (recommended; accepts JSON or Protobuf)
-- **gRPC endpoint:** `http://localhost:4317`
-- **Service name:** `OTEL_SERVICE_NAME=<your-service-name>`
+**Go / .NET / Rust / any OTel SDK:** export OTLP HTTP to `http://localhost:4318/v1/traces` (or gRPC to `localhost:4317`) with `OTEL_SERVICE_NAME` set.
 
-### Step 3 (Optional): Enable Request Replay for Host Apps
-
-If your app runs directly on your machine (not inside Docker) and you want to use the **Replay Console** inside `devtools-core`, set `PRODUCT_BASE_URL` on the `devtools-core` service in `docker-compose.yml`:
-
+### 3. Optional: Replay & API Discovery for Host Apps
+Inside Docker, `localhost` refers to the container. To replay or probe an app running on your host, set `PRODUCT_BASE_URL` on `devtools-core` in `docker-compose.yml`:
 ```yaml
 environment:
-  PRODUCT_BASE_URL: http://host.docker.internal:3000 # replace 3000 with your app's port
+  PRODUCT_NAME: My App
+  PRODUCT_BASE_URL: http://host.docker.internal:3000
 ```
+Then run `docker compose up -d devtools-core`.
 
-Then restart `devtools-core`:
-```sh
-docker compose up -d devtools-core
-```
+You can also import an OpenAPI spec or run a safe dry-run probe from the **Discovery** drawer in the UI (or via `POST /api/v1/discovery/openapi` and `POST /api/v1/discovery/probe`; mutating probes are blocked unless `ALLOW_MUTATING_PROBES=true`).
 
 ---
 
-## How to Use the API Call Graph & Failure Root-Cause Tracing
+## Using the Graph
 
-Once traffic hits your app:
-
-1. **Switch Graph Granularity (`Services` | `API Calls`):**
-   - **`Services`** gives a bird's-eye architecture map of your services, external APIs, databases, and caches.
-   - **`API Calls`** breaks the graph down into **normalized routes and downstream endpoints** (e.g., `POST /api/checkout/:uuid` → `POST /v1/charges`), automatically collapsing dynamic IDs and UUIDs so graphs stay clean.
-2. **Filter & Select Any Failing Request:**
-   - Click **Failed** in the left sidebar (or search by path, HTTP status code, service name, or `traceId`) and click a trace.
-3. **Trace the Exact Failing Node Back:**
-   - Look at the **Root-Cause Failure Breadcrumb** right below the trace pill:
-     `Failed at <root-cause-node> (<operation> · <status>) ← <caller> ← <entry-service>`
-   - Look at the node badges on the graph:
-     - **`FAILED HERE`** (bold red ring): The exact node where the error originated (including uninstrumented external APIs, Postgres, or Redis).
-     - **`PROPAGATED`** (muted rose tag): Upstream callers that only failed because a downstream call failed.
-     - **`RECOVERED`** (amber dashed ring): A downstream error that your app caught and recovered from (overall request returned `2xx`).
-4. **Inspect the Exact Error & Outbound Calls:**
-   - Click any node in the graph (or click the root-cause pill in the breadcrumb) to open the **Node Inspector** showing the **Error Reason**, clickable **Outbound API Calls**, and collapsible **Error Logs**.
+- **Services vs. API Calls:** `Services` shows service/DB/external architecture; `API Calls` splits nodes by normalized route or gRPC method (e.g., `Firestore/RunQuery`).
+- **Root-Cause Badges:** Red (`Root cause`) marks where a failure originated; rose (`Propagated`) marks upstream callers; amber (`Recovered`) marks downstream errors caught by a `2xx` response.
+- **Inspect Calls:** Click any node or multi-call edge chip to open the **Node Inspector** (individual calls, spans, error reason) or open the bottom **Trace Workbench** for the per-call Waterfall, Payloads, Logs, and Replay Studio.
 
 ---
 
-## Reference: CLI Flags & Environment Variables
+## CLI Flags & Environment Variables
 
-### `backendbhai` CLI Flags
-Pass flags **before** your application command (e.g., `npx backendbhai --port 4005 --deep --open npm run dev`):
+Pass flags **before** your command (e.g., `npx backendbhai --port 4005 --deep --open npm run dev`).
 
-| Flag | Description |
+| Flag | Purpose |
 | :--- | :--- |
-| `-p, --port <port>` | Loopback port (`0`–`65535`) for the local inspector (default: random free port) |
-| `-s, --service <name>` | Override the auto-detected service name (defaults to nearest `package.json` `name`) |
-| `--deep` | Enable full OpenTelemetry auto-instrumentation (DB, Redis, Prisma, gRPC) into the local inspector |
-| `--connect <url>` | Stream OTLP traces into an already-running inspector (e.g., `http://127.0.0.1:4005`) |
-| `--open` | Automatically open the inspector dashboard in your default browser |
-| `-v, --version` | Print the `@backendbhai/instrument` version |
-| `-h, --help` | Print CLI usage help |
+| `-p, --port <port>` | Loopback port (`0`–`65535`, default: random free port) |
+| `-s, --service <name>` | Override detected service name |
+| `--deep` | Enable full OTel auto-instrumentation (DB, Redis, Prisma, gRPC) |
+| `--lite` | Force lightweight HTTP/fetch-only mode |
+| `--connect <url>` | Stream OTLP traces into an existing local inspector |
+| `--open` | Open the inspector in your default browser |
+| `-v, --version` / `-h, --help` | Print version or help |
 
-### Environment Variables
-
-| Variable | Applies To | Description | Default |
-| :--- | :--- | :--- | :--- |
-| `BACKENDBHAI_PORT` | CLI / Local | Loopback port for the local inspector | Random free port (`0`) |
-| `BACKENDBHAI_SERVICE_NAME` | CLI / SDK | Override detected service name | `OTEL_SERVICE_NAME` or `package.json` `name` |
-| `BACKENDBHAI_DEEP` | CLI | Set to `true` to enable `--deep` mode by default | `false` |
-| `BACKENDBHAI_EMBEDDED` | CLI / SDK | `true` = local in-memory inspector; `false` = OTLP export | `true` unless OTLP endpoint is set |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | Any OTel SDK | OTLP collector URL (`http://localhost:4318/v1/traces` or `http://127.0.0.1:<port>/v1/traces`) | `http://localhost:4318/v1/traces` |
-| `PRODUCT_BASE_URL` | `devtools-core` | Base URL used by Replay Console to reach your app | Recorded request origin |
-| `CORS_ORIGIN` | `devtools-core` | Comma-separated allowed browser origins | Localhost / `127.0.0.1` |
+| Env Variable | Scope | Purpose |
+| :--- | :--- | :--- |
+| `BACKENDBHAI_PORT` | CLI / Local | Same as `--port` |
+| `BACKENDBHAI_SERVICE_NAME` | CLI / SDK | Same as `--service` |
+| `BACKENDBHAI_DEEP` | CLI | `true` enables `--deep` by default |
+| `BACKENDBHAI_EMBEDDED` | CLI / SDK | `true` = local inspector; `false` = export OTLP |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Any OTel SDK | OTLP URL (`http://localhost:4318/v1/traces` or local inspector URL) |
+| `PRODUCT_BASE_URL` | `devtools-core` | Target origin for Replay Studio / Discovery probes |
+| `CORS_ORIGIN` | `devtools-core` | Allowed browser origins (default: localhost / `127.0.0.1`) |
+| `ALLOW_MUTATING_PROBES` | `devtools-core` | Must be `true` to allow non-GET/HEAD/OPTIONS probes |
 
 ---
 
 ## Troubleshooting
 
-- **My app runs, but the graph stays empty:**
-  - Make sure you actually sent an HTTP request to your app *after* starting it.
-  - Check that your app isn't only hitting `/health` or `/metrics` (those are ignored by default in OTel mode to avoid noise).
-  - If using **Path 3**, verify `http://localhost:4001/health` returns `200` and that `OTEL_EXPORTER_OTLP_ENDPOINT` points to `http://localhost:4318/v1/traces` (or `http://localhost:4001/v1/traces` directly).
-- **Database/Redis calls aren't showing up in Local Mode:**
-  - Default `npx backendbhai` captures incoming HTTP + outbound `http`/`https`/`fetch` calls for ultra-fast startup. Add `--deep` (`npx backendbhai --deep npm run dev`) to capture Postgres, MySQL, MongoDB, Redis, and Prisma calls.
-- **`EADDRINUSE` when passing `--port`:**
-  - Another process is using that port. Omit `--port` to auto-pick a free port, or choose a different port.
-- **Replay Console fails with connection refused in Docker:**
-  - Inside Docker, `localhost` refers to the container itself, not your host machine. Set `PRODUCT_BASE_URL=http://host.docker.internal:<your-app-port>` on `devtools-core`.
-- **Want to try BackendBhai on the built-in 10-service demo first?**
-  - Run `pnpm demo` from this repository root (requires Docker Desktop), then open `http://localhost:4001`.
+- **Graph stays empty:** Send a request *after* starting the app. `/health` and `/metrics` are ignored in OTel mode. In Path 3, confirm `http://localhost:4001/health` returns `200`.
+- **No DB / Redis / gRPC calls in Local Mode:** Add `--deep` (`npx backendbhai --deep npm run dev`).
+- **`EADDRINUSE` on `--port`:** Pick another port or omit `--port` for an auto-picked free port.
+- **Replay connection refused in Docker:** Set `PRODUCT_BASE_URL=http://host.docker.internal:<port>` on `devtools-core`.
